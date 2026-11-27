@@ -585,12 +585,13 @@ If you choose a different Launch or Join action while one is waiting for that sa
 If extra files cannot be prepared, choose **Retry**, **Continue for this launch**, or **Cancel**. If a frozen Workshop copy is missing, Foxy asks before using the live files: **Use live copies for this launch** can change that launch's mod versions and leaves your saved pins unchanged. On the command line, `--allow-incomplete-preparation` and `--allow-live-fallback` give the same consent for one `foxy launch` or `foxy game launch`.
 
 When you join an Arma 3 server, Foxy reads what the server reports and can:
+- match server requirements against local addon names, including common abbreviations, and let you choose when multiple addons match,
 - warn when the server needs addons that you have locally but disabled for this launch, and offer **Save enabled addons for future launches** (checked by default when disabled required addons are listed) so re-enabling them persists to your active profile, and
 - offer to **match the server's Creator DLCs**: enable the Creator DLCs the server requires and disable enabled ones it does not use, for that launch only.
 
 ### How each game launches
 
-- **Arma 3** - Foxy builds the `-mod=` line from the enabled addons and Creator DLCs and adds your launch parameters.
+- **Arma 3** - Foxy builds the `-mod=` line from the enabled addons and Creator DLCs and adds your launch parameters. An addon folder listed in both the repository and external addons is loaded once.
 - **Total War: WARHAMMER III** - Foxy writes the enabled mods to `used_mods.txt` in the game directory before launch.
 - **Arma Reforger** - Foxy builds the `-addons` and `-addonsDir` parameters from the enabled addons, and passes a selected server as `-client <address>:<port>`. Packed addon folders containing a `.gproj` and root-level `.pak` files appear in the addon list without needing an `addons` subfolder. The Arma 3 editor mission list is hidden in this game space.
 - **Generic game** - Foxy uses the executable, argument template, and mods manifest you set in Game space settings. Launching from a repository adds the repository's launch parameters and offers its enabled addon folders as `{mods}`. A repository that delivers the game itself starts its downloaded executable directly instead (see [Custom game repositories](#custom-game-repositories)).
