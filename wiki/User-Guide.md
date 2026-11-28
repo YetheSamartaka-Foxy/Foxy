@@ -335,6 +335,8 @@ Available from **Repository Settings > Configuration**, this reads every selecte
 
 The timestamp below the repository header shows the last successful remote check. Hover over it or focus it with Tab to see the last completed local check, whether it used a full read or quick checking, its metadata basis, and the last full integrity verification. Unreadable or changing files leave a check incomplete while accessible files can still be checked. A changing file is retried once. If a read stalls, Keep waiting, Skip this file, and Cancel remain available; skipping does not make the check complete. Command-line checks use a two-minute no-progress limit.
 
+Missing files appear in the update results after a completed check. The **Integrity check needs attention** notice lists problems that prevent verification from completing, such as files Foxy cannot read.
+
 If checksums could not be saved, Foxy reports that the result is unsaved and offers Retry save. Retained evidence is checked against the file identities and manifest before saving. If it is no longer valid, choose Discard and run the check again. New checks and downloads wait until the retained result is saved or discarded. Cancelling a check keeps completed stable verification work for later ordinary checks, while a new integrity recheck still performs a full read.
 
 **Periodically check repository metadata** is enabled by default in Application settings, with a 30-minute interval. Checks run only while the active game space is idle and never start a download. Change the interval from 5 minutes to one day, or disable it. CLI settings use `--periodic-remote-check-enabled` and `--periodic-remote-check-interval-minutes`.

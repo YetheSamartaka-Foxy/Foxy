@@ -82,7 +82,7 @@ impl Foxy {
         let Some(state) = self.hash_evidence_state.clone() else {
             return;
         };
-        let issues = state.issues_snapshot();
+        let issues = state.blocking_issues_snapshot();
         let stalled = state.stalled_snapshot();
         let has_retry_save = state.has_retry_save_pending();
         let current_notice_state = (issues.len(), stalled.len(), has_retry_save);

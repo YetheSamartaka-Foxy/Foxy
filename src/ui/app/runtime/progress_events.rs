@@ -417,7 +417,7 @@ impl Foxy {
             match &evt {
                 ProgressEvent::HashEvidence { state } => {
                     self.hash_evidence_state = Some(state.clone());
-                    if !state.issues_snapshot().is_empty() || !state.stalled_snapshot().is_empty() {
+                    if state.is_incomplete() || !state.stalled_snapshot().is_empty() {
                         self.hash_evidence_notice_open = true;
                     }
                     self.needs_repaint = true;

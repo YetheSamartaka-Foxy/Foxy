@@ -47,6 +47,9 @@ estimate. Retry unresolved scope after access returns. The fingerprint and tree
 checksum must describe the same stable bytes. Stable files may be checkpointed
 without accepting an incomplete repository rollup.
 
+Report confirmed missing files in the update results. The integrity notice
+lists verification blockers and offers controls for stalled reads or failed saves.
+
 An offline integrity result identifies its cached metadata basis. Accepted
 partial metadata can diagnose only the files it describes; unrepresented files
 remain unresolved. Offline evidence cannot authorize a transfer without a fresh
