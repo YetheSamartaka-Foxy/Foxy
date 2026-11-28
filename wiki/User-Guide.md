@@ -391,6 +391,8 @@ When possible, Foxy downloads only the changed parts of a file instead of the wh
 
 Temporary connection failures and busy servers are retried automatically before a file download is abandoned. After a retryable update failure, Foxy can also start a fresh attempt automatically while it remains open. This is enabled by default; turn off **Retry temporary download failures automatically** in **Settings > Application** to require a manual Retry. Each attempt checks the current plan again and shows a countdown with **Cancel retry**. A canceled sync never retries. Interrupted transfers resume from received bytes, and Foxy validates the server's resumed byte range before writing it.
 
+If an update is interrupted, check the repository again and choose **Update** to continue. Foxy ignores its temporary download and lock files when checking the repository layout. If the update grew a file, Foxy checks the usable parts of the older copy and plans the remaining download.
+
 ### Cancelling
 
 You can cancel an active sync while Foxy is hashing or downloading. Foxy stops pending work, cleans up temporary download parts, and returns to a clean idle state. When the sync is part of a folder or repository space run, or of a scheduled job, the rest of that run is cancelled too, and a scheduled job does not run its close or shutdown action. A bulk run makes one retry for a target when its failure may be transient, then continues with unaffected targets and shows a partial result. Retry failed targets from that result. A failed or skipped target never counts as a successful run.

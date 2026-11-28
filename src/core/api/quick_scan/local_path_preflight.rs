@@ -1,4 +1,5 @@
 use crate::core::models::model_tree::Tree;
+use crate::core::utils::content_hash::is_foxy_temp_artifact_path;
 use crate::core::utils::format::sanitize_log_path_str;
 use log::{info, warn};
 use std::path::Path;
@@ -282,8 +283,8 @@ pub(crate) fn summarize_local_path_availability(tree: &Tree) -> LocalPathAvailab
     }
 }
 
-/// Count regular files beneath `root` (recursively), stopping as soon as `cap`
-/// files have been seen. Collects up to `sample_limit` real paths for
+/// Count regular files beneath `root` (recursively), excluding Foxy artifacts
+/// and stopping after `cap` files. Collects up to `sample_limit` paths for
 /// diagnostics. Bounded by [`LAYOUT_MISMATCH_ENTRY_BUDGET`] directory entries so
 /// a deep or hostile tree cannot stall the preflight. Symlinks are treated as
 /// neither file nor dir (skipped) to avoid following loops.
@@ -310,7 +311,10 @@ fn count_disk_files_capped(
             entry_budget -= 1;
             match entry.file_type() {
                 Ok(file_type) if file_type.is_dir() => stack.push(entry.path()),
-                Ok(file_type) if file_type.is_file() => {
+                Ok(file_type)
+                    if file_type.is_file()
+                        && !is_foxy_temp_artifact_path(&entry.file_name().to_string_lossy()) =>
+                {
                     count += 1;
                     if samples.len() < sample_limit {
                         samples.push(entry.path().display().to_string());
@@ -994,6 +998,45 @@ mod tests {
         assert_eq!(summary.addons_with_disk_content_unresolved, 0);
         assert!(!summary.layout_mismatch_suspected());
         assert!(suspect_local_path_mismatch(&summary));
+    }
+
+    #[test]
+    fn interrupted_install_artifacts_do_not_block_repository_check() {
+        let dir = tempdir().unwrap();
+        let mut tree = with_prior_local_state(test_tree(dir.path(), &["@mod_01", "@mod_02"], 20));
+        tree.mod_nodes[1].files.truncate(1);
+        tree.files.truncate(21);
+        for addon in &tree.mods {
+            fs::create_dir_all(&addon.local_path).unwrap();
+        }
+        for file in &tree.files[..20] {
+            fs::write(&file.local_path, b"data").unwrap();
+        }
+
+        let addon_dir = Path::new(&tree.mods[1].local_path);
+        for name in [
+            ".foxy-write.lock",
+            "file_0.pbo.foxy.part",
+            "file_0.pbo.foxy.part.meta",
+            "file_0.pbo.foxy.part.meta.tmp",
+            "file_0.pbo.foxy.tmp",
+            "file_0.pbo.foxy.bak",
+        ] {
+            let artifact = addon_dir.join(name);
+            fs::write(&artifact, b"data").unwrap();
+
+            let summary = summarize_local_path_availability(&tree);
+
+            assert!(!suspect_local_path_mismatch(&summary), "{name}");
+            assert_eq!(summary.missing_files, 1);
+            assert_eq!(
+                summary.addon_diagnostics[0].problem,
+                AddonPathProblem::FilesMissing
+            );
+            assert!(summary.sample_unresolved_disk_paths.is_empty());
+            assert!(artifact.is_file());
+            fs::remove_file(artifact).unwrap();
+        }
     }
 
     #[test]

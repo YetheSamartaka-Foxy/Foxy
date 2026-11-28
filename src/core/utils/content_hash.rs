@@ -81,6 +81,8 @@ pub(crate) const ADDON_WRITE_LOCK_FILE: &str = ".foxy-write.lock";
 
 pub(crate) fn is_foxy_temp_artifact_path(path: &str) -> bool {
     path.ends_with(".foxy.part")
+        || path.ends_with(".foxy.part.meta")
+        || path.ends_with(".foxy.part.meta.tmp")
         || path.ends_with(".foxy.tmp")
         || path.ends_with(".foxy.bak")
         || path.rsplit(['/', '\\']).next() == Some(ADDON_WRITE_LOCK_FILE)
