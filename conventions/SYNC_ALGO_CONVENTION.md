@@ -455,6 +455,7 @@ Required DB state (enabled addons only):
 - repository row exists
 - repository has linked addons
 - addon rows have non-empty `remote_checksum`
+- each enabled addon has linked file metadata or an accepted empty manifest
 - file rows have non-empty `remote_checksum`
 - part rows exist and have non-empty `remote_checksum` when the manifest uses
   parts

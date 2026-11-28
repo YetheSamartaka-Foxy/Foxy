@@ -545,7 +545,7 @@ Lists the addons provided by the repository. Each addon is a card with its name 
 
 Lists addons the repository marks as optional. It works like the Addons tab. Your optional addon choices persist across refreshes and restarts, so a disabled optional addon is never silently re-enabled or re-downloaded.
 
-When you enable or disable an addon here or on the Addons tab, or switch to a profile with a different selection, Foxy runs a quick local check of that repository. The check starts once no other check, update, or scheduled job is running. The status then shows right away whether a newly enabled addon still needs downloading. A repository whose status is not known yet waits for its first check instead.
+When you enable or disable an addon here or on the Addons tab, or switch to a profile with a different selection, Foxy runs a quick local check of that repository. The check starts once no other check, update, or scheduled job is running. If Foxy already has the newly enabled addon's file list, the status shows whether it needs downloading. If the check reports incomplete metadata, click **Refresh** to fetch the file list and see what's needed. A repository whose status is not known yet waits for its first check instead.
 
 When a repository moves an addon between required and optional, profiles adopt its newly published default, and Foxy names the affected addons. Choices you made within a category that did not change are kept.
 
