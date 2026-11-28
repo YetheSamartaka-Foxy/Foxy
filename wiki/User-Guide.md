@@ -401,6 +401,8 @@ You can cancel an active sync while Foxy is hashing or downloading. Foxy stops p
 
 Closing Foxy during a sync cancels it first and waits for the update to restore previous files. If restoration takes too long, Foxy keeps the window open and offers an explicit force-quit choice that explains recovery is incomplete. A force quit preserves recovery data; Foxy reports unresolved recovery on the next start. An unexpected crash keeps completed files and recovers forward, showing the repository as interrupted until it is checked and the update can be finished.
 
+If an older update already removed approved obsolete files and their rollback copies are also gone, Foxy saves a record of those files during recovery. It restores the available backups and shows the repository as interrupted so you can check and resume the update. Recovery still pauses when a replaced file's backup is unavailable.
+
 Pausing a repository download is remembered for that repository instance across closing and reopening Foxy. Startup shows it as pending and paused. Click **Resume** to refresh and validate the plan before Foxy transfers again. An explicit command line download also resumes that instance; checks and dry runs leave it paused. Automatic, scheduled, and bulk downloads do not start a paused instance. A canceled sync remains canceled and is not treated as a pause.
 
 When Foxy cannot read a configuration file, it saves a `.unreadable` copy before allowing a replacement. The first save asks before replacing the active file. If Foxy could not preserve a copy, writes that would overwrite that file stay blocked until recovery is chosen.

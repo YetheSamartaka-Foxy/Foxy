@@ -275,7 +275,7 @@ async fn pre_download_cleanup(
     }
 
     let mut cleaned_tmp = 0u64;
-    let mut cleaned_bak = 0u64;
+    let mut cleaned_stale = 0u64;
     let current_part_paths: HashSet<PathBuf> = targets
         .iter()
         .map(|target| part_path_for_target(&target.download.download_local_path))
@@ -292,10 +292,8 @@ async fn pre_download_cleanup(
         while let Ok(Some(entry)) = entries.next_entry().await {
             let file_name = entry.file_name();
             let name = file_name.to_string_lossy();
-            if name.ends_with(".foxy.tmp")
-                || name.ends_with(".foxy.bak")
-                || name.ends_with(".foxy.part.meta.tmp")
-            {
+            // The rollback session owns backup sidecars, including those for approved removals.
+            if name.ends_with(".foxy.tmp") || name.ends_with(".foxy.part.meta.tmp") {
                 let path = entry.path();
                 if let Ok(meta) = tokio::fs::metadata(&path).await {
                     let size = meta.len();
@@ -304,7 +302,7 @@ async fn pre_download_cleanup(
                             if name.ends_with(".foxy.tmp") {
                                 cleaned_tmp += size;
                             } else {
-                                cleaned_bak += size;
+                                cleaned_stale += size;
                             }
                         }
                         Err(err) => {
@@ -338,7 +336,7 @@ async fn pre_download_cleanup(
                             );
                         }
                     }
-                    cleaned_bak += size;
+                    cleaned_stale += size;
                 }
             }
         }
@@ -395,11 +393,11 @@ async fn pre_download_cleanup(
         }
     }
 
-    if cleaned_tmp > 0 || cleaned_bak > 0 {
+    if cleaned_tmp > 0 || cleaned_stale > 0 {
         info!(
-            "Startup cleanup: removed {:.1} MB temp files and {:.1} MB backup/stale files",
+            "Pre-download cleanup: removed {:.1} MB temp files and {:.1} MB stale transfer files",
             cleaned_tmp as f64 / (1024.0 * 1024.0),
-            cleaned_bak as f64 / (1024.0 * 1024.0),
+            cleaned_stale as f64 / (1024.0 * 1024.0),
         );
     }
 }
@@ -1817,6 +1815,41 @@ pub(crate) async fn download_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn rollback_sidecars_survive_download_cleanup() {
+        let dir = tempfile::tempdir().unwrap();
+        let obsolete = dir.path().join("obsolete.pbo");
+        tokio::fs::write(&obsolete, b"original").await.unwrap();
+        let mut rollback = super::super::UpdateRollbackSession::new(
+            dir.path().join("recovery"),
+            "https://repo.example.invalid/",
+        )
+        .await
+        .unwrap();
+        rollback.remove_file(0, &obsolete).await.unwrap();
+        let queued_path = dir.path().join("download.pbo");
+        let stale_temp = dir.path().join("download.pbo.foxy.tmp");
+        tokio::fs::write(&stale_temp, b"partial patch")
+            .await
+            .unwrap();
+        let target = DownloadTargetWithModName {
+            download: DownloadTargetFile {
+                download_local_path: Arc::from(queued_path.to_str().unwrap()),
+                ..Default::default()
+            },
+            mod_id: 1,
+            mod_name: "@mod_01".into(),
+            changed_parts: 0,
+            new_file: true,
+        };
+
+        pre_download_cleanup(&[target], None).await;
+
+        assert!(!stale_temp.exists());
+        rollback.restore_all(None).await.unwrap();
+        assert_eq!(tokio::fs::read(obsolete).await.unwrap(), b"original");
+    }
 
     #[test]
     fn staged_temp_paths_use_target_path_suffixes() {

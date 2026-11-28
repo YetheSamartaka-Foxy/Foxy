@@ -316,8 +316,9 @@ impl UpdateRollbackSession {
                         .open(session.session_dir.join(JOURNAL_FILE_NAME))
                         .await?,
                 );
-                session.restore_all(progress_tx.cloned()).await?;
-                session.commit().await?;
+                session
+                    .finish_requested_recovery(progress_tx.cloned())
+                    .await?;
                 continue;
             }
             warn!(
@@ -457,8 +458,53 @@ impl UpdateRollbackSession {
         &mut self,
         progress_tx: Option<Sender<ProgressEvent>>,
     ) -> anyhow::Result<()> {
+        self.restore_entries(progress_tx, false).await.map(|_| ())
+    }
+
+    async fn finish_requested_recovery(
+        &mut self,
+        progress_tx: Option<Sender<ProgressEvent>>,
+    ) -> anyhow::Result<()> {
+        let space_dir = self.manifest.owner_space_dir.clone();
+        let allow_archiving = space_dir.is_some() && !self.manifest.local_path.is_empty();
+        let unavailable_removals = self.restore_entries(progress_tx, allow_archiving).await?;
+        if let Some(space_dir) = space_dir
+            && !unavailable_removals.is_empty()
+        {
+            let count = unavailable_removals.len();
+            let archive_dir = space_dir.join("interrupted_updates").join("unrestorable");
+            fs::create_dir_all(&archive_dir).await?;
+            let session_name = self
+                .session_dir
+                .file_name()
+                .context("missing rollback session name")?;
+            let archive_path = archive_dir.join(session_name).with_extension("json");
+            let archive = RollbackManifest {
+                entries: unavailable_removals,
+                ..self.manifest.clone()
+            };
+            let data = serde_json::to_vec_pretty(&archive)?;
+            tokio::task::spawn_blocking(move || {
+                crate::core::utils::fs_safety::atomic_write(&archive_path, &data)
+            })
+            .await
+            .context("recovery archive worker stopped")?
+            .context("could not save the recovery archive")?;
+            warn!(
+                "Archived recovery records for {count} approved removals whose original files and backups were already missing; repository verification is still required"
+            );
+        }
+        self.commit().await
+    }
+
+    async fn restore_entries(
+        &mut self,
+        progress_tx: Option<Sender<ProgressEvent>>,
+        allow_archiving: bool,
+    ) -> anyhow::Result<Vec<RollbackEntry>> {
         self.request_restore().await?;
-        let mut restore_errors = Vec::new();
+        let mut restore_errors = 0;
+        let mut unavailable_removals = Vec::new();
         let total = self
             .manifest
             .entries
@@ -483,18 +529,29 @@ impl UpdateRollbackSession {
                 });
             }
 
-            match restore_entry_filesystem(&entry).await {
+            if allow_archiving && approved_removal_is_unrestorable(&entry).await {
+                unavailable_removals.push(entry);
+                continue;
+            }
+
+            let result = match restore_entry_filesystem(&entry).await {
                 Ok(()) => {
-                    if let Err(err) = self
-                        .record(JournalEvent::Restored {
-                            target_path: entry.target_path,
-                        })
-                        .await
-                    {
-                        restore_errors.push(err);
-                    }
+                    self.record(JournalEvent::Restored {
+                        target_path: entry.target_path,
+                    })
+                    .await
                 }
-                Err(err) => restore_errors.push(err),
+                Err(err) => Err(err),
+            };
+            if let Err(err) = result {
+                restore_errors += 1;
+                let io_error = err.downcast_ref::<std::io::Error>();
+                warn!(
+                    "Could not restore rollback entry file_id={} kind={:?} os_error={:?}",
+                    entry.file_id,
+                    io_error.map(std::io::Error::kind),
+                    io_error.and_then(std::io::Error::raw_os_error)
+                );
             }
         }
 
@@ -505,12 +562,11 @@ impl UpdateRollbackSession {
             });
         }
 
-        if restore_errors.is_empty() {
-            Ok(())
+        if restore_errors == 0 {
+            Ok(unavailable_removals)
         } else {
             Err(anyhow!(
-                "rollback failed for {} file(s); sidecars were left beside the target files",
-                restore_errors.len(),
+                "rollback failed for {restore_errors} file(s); remaining recovery data was preserved"
             ))
         }
     }
@@ -719,6 +775,26 @@ async fn discard_stale_session(session: &UpdateRollbackSession) -> anyhow::Resul
     remove_dir_if_exists(&session.session_dir).await
 }
 
+async fn approved_removal_is_unrestorable(entry: &RollbackEntry) -> bool {
+    let Some(backup) = entry.backup_path.as_ref() else {
+        return false;
+    };
+    let Some(parent) = entry.target_path.parent() else {
+        return false;
+    };
+    entry.file_id == 0
+        && entry.promoted
+        && entry.original_existed
+        && backup == &sidecar_bak_path(&entry.target_path)
+        && fs::symlink_metadata(backup)
+            .await
+            .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+        && fs::symlink_metadata(&entry.target_path)
+            .await
+            .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+        && fs::metadata(parent).await.is_ok_and(|meta| meta.is_dir())
+}
+
 async fn restore_entry_filesystem(entry: &RollbackEntry) -> anyhow::Result<()> {
     if !entry.promoted
         && !entry.backup_path.as_ref().is_some_and(|path| path.exists())
@@ -734,9 +810,9 @@ async fn restore_entry_filesystem(entry: &RollbackEntry) -> anyhow::Result<()> {
                 sanitize_log_path(&entry.target_path)
             ));
         };
-        if !backup_path.exists() {
-            anyhow::bail!("rollback backup is unavailable; the target was preserved");
-        }
+        fs::metadata(backup_path)
+            .await
+            .context("could not access the rollback backup; the target was preserved")?;
         remove_file_if_exists(&entry.target_path).await?;
         if let Some(parent) = entry.target_path.parent() {
             fs::create_dir_all(parent).await.with_context(|| {
@@ -1179,6 +1255,7 @@ mod tests {
     async fn unavailable_backup_keeps_target_and_recovery_evidence() {
         let dir = tempdir().unwrap();
         let root = dir.path().join("temporary");
+        let space = dir.path().join("space");
         let target = dir.path().join("old.pbo");
         fs::write(&target, b"original").await.unwrap();
         fs::write(dir.path().join("part"), b"updated")
@@ -1187,6 +1264,9 @@ mod tests {
         let mut session = UpdateRollbackSession::new(&root, "https://repo.example.invalid/")
             .await
             .unwrap();
+        session.manifest.owner_space_dir = Some(space.clone());
+        session.manifest.local_path = dir.path().to_str().unwrap().to_string();
+        session.persist_manifest().await.unwrap();
         session
             .promote_file(1, dir.path().join("part"), &target)
             .await
@@ -1202,6 +1282,53 @@ mod tests {
         );
         assert_eq!(fs::read(target).await.unwrap(), b"updated");
         assert!(session_dir.join(RESTORE_REQUEST_FILE_NAME).exists());
+        assert!(!space.join("interrupted_updates/unrestorable").exists());
+    }
+
+    #[tokio::test]
+    async fn rollback_sidecars_lost_for_approved_removals_are_archived_on_recovery() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("temporary");
+        let space = dir.path().join("space");
+        let obsolete = dir.path().join("obsolete.pbo");
+        let target = dir.path().join("current.pbo");
+        let staged = dir.path().join("current.pbo.foxy.part");
+        fs::write(&obsolete, b"approved for removal").await.unwrap();
+        fs::write(&target, b"original").await.unwrap();
+        fs::write(&staged, b"updated").await.unwrap();
+        let mut session = UpdateRollbackSession::new(&root, "https://repo.example.invalid/")
+            .await
+            .unwrap();
+        session.manifest.owner_space_dir = Some(space.clone());
+        session.manifest.local_path = dir.path().to_str().unwrap().to_string();
+        session.persist_manifest().await.unwrap();
+        session.remove_file(0, &obsolete).await.unwrap();
+        session.promote_file(7, &staged, &target).await.unwrap();
+        fs::remove_file(sidecar_bak_path(&obsolete)).await.unwrap();
+        assert!(session.restore_all(None).await.is_err());
+        let session_dir = session.session_dir.clone();
+        drop(session);
+
+        for _ in 0..2 {
+            UpdateRollbackSession::cleanup_stale_sessions(&root, None)
+                .await
+                .unwrap();
+            assert!(!session_dir.exists());
+            assert_eq!(fs::read(&target).await.unwrap(), b"original");
+            assert!(!obsolete.exists());
+            assert_eq!(UpdateRollbackSession::recovery_notices(&space).len(), 1);
+        }
+        let mut archives = fs::read_dir(space.join("interrupted_updates/unrestorable"))
+            .await
+            .unwrap();
+        let archive = fs::read(archives.next_entry().await.unwrap().unwrap().path())
+            .await
+            .unwrap();
+        let archived: RollbackManifest = serde_json::from_slice(&archive).unwrap();
+        assert_eq!(archived.entries.len(), 1);
+        assert_eq!(archived.entries[0].file_id, 0);
+        assert!(!archived.entries[0].restored);
+        assert!(archives.next_entry().await.unwrap().is_none());
     }
 
     #[tokio::test]
