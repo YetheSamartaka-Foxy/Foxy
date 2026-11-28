@@ -320,7 +320,7 @@ fn normalized_relative_path(path: &Path, root: &Path) -> Option<PathBuf> {
     Some(PathBuf::from(suffix.trim_start_matches('/')))
 }
 
-fn path_starts_with(path: &Path, root: &Path) -> bool {
+pub(super) fn path_starts_with(path: &Path, root: &Path) -> bool {
     let path = normalize_path(&path.to_string_lossy());
     let root = normalize_path(&root.to_string_lossy());
     path == root

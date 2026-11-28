@@ -1,4 +1,6 @@
+use super::target_binding::path_starts_with;
 use crate::core::api::ProgressEvent;
+use crate::core::utils::content_hash::normalize_path as path_key;
 use crate::core::utils::format::sanitize_log_path;
 use anyhow::{Context, anyhow};
 use log::{info, warn};
@@ -317,7 +319,7 @@ impl UpdateRollbackSession {
                         .await?,
                 );
                 session
-                    .finish_requested_recovery(progress_tx.cloned())
+                    .finish_requested_recovery(targets, progress_tx.cloned())
                     .await?;
                 continue;
             }
@@ -458,16 +460,23 @@ impl UpdateRollbackSession {
         &mut self,
         progress_tx: Option<Sender<ProgressEvent>>,
     ) -> anyhow::Result<()> {
-        self.restore_entries(progress_tx, false).await.map(|_| ())
+        self.restore_entries(progress_tx, &[]).await.map(|_| ())
     }
 
     async fn finish_requested_recovery(
         &mut self,
+        targets: &[PathBuf],
         progress_tx: Option<Sender<ProgressEvent>>,
     ) -> anyhow::Result<()> {
         let space_dir = self.manifest.owner_space_dir.clone();
-        let allow_archiving = space_dir.is_some() && !self.manifest.local_path.is_empty();
-        let unavailable_removals = self.restore_entries(progress_tx, allow_archiving).await?;
+        let mut archive_roots = Vec::new();
+        if space_dir.is_some() && !self.manifest.local_path.is_empty() {
+            archive_roots.extend_from_slice(targets);
+            if let Ok(root) = fs::canonicalize(&self.manifest.local_path).await {
+                archive_roots.push(root);
+            }
+        }
+        let unavailable_removals = self.restore_entries(progress_tx, &archive_roots).await?;
         if let Some(space_dir) = space_dir
             && !unavailable_removals.is_empty()
         {
@@ -500,7 +509,7 @@ impl UpdateRollbackSession {
     async fn restore_entries(
         &mut self,
         progress_tx: Option<Sender<ProgressEvent>>,
-        allow_archiving: bool,
+        archive_roots: &[PathBuf],
     ) -> anyhow::Result<Vec<RollbackEntry>> {
         self.request_restore().await?;
         let mut restore_errors = 0;
@@ -529,7 +538,9 @@ impl UpdateRollbackSession {
                 });
             }
 
-            if allow_archiving && approved_removal_is_unrestorable(&entry).await {
+            if !archive_roots.is_empty()
+                && approved_removal_is_unrestorable(&entry, archive_roots).await
+            {
                 unavailable_removals.push(entry);
                 continue;
             }
@@ -775,7 +786,7 @@ async fn discard_stale_session(session: &UpdateRollbackSession) -> anyhow::Resul
     remove_dir_if_exists(&session.session_dir).await
 }
 
-async fn approved_removal_is_unrestorable(entry: &RollbackEntry) -> bool {
+async fn approved_removal_is_unrestorable(entry: &RollbackEntry, roots: &[PathBuf]) -> bool {
     let Some(backup) = entry.backup_path.as_ref() else {
         return false;
     };
@@ -792,7 +803,34 @@ async fn approved_removal_is_unrestorable(entry: &RollbackEntry) -> bool {
         && fs::symlink_metadata(&entry.target_path)
             .await
             .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
-        && fs::metadata(parent).await.is_ok_and(|meta| meta.is_dir())
+        && missing_parent_has_accessible_root(parent, roots).await
+}
+
+async fn missing_parent_has_accessible_root(parent: &Path, roots: &[PathBuf]) -> bool {
+    if !parent.is_absolute()
+        || parent
+            .components()
+            .any(|component| component == std::path::Component::ParentDir)
+    {
+        return false;
+    }
+    for ancestor in parent.ancestors() {
+        if !roots.iter().any(|root| path_starts_with(ancestor, root)) {
+            return false;
+        }
+        match fs::symlink_metadata(ancestor).await {
+            Ok(meta) => {
+                return meta.is_dir()
+                    && fs::canonicalize(ancestor).await.is_ok_and(|canonical| {
+                        path_key(&canonical.to_string_lossy())
+                            == path_key(&ancestor.to_string_lossy())
+                    });
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return false,
+        }
+    }
+    false
 }
 
 async fn restore_entry_filesystem(entry: &RollbackEntry) -> anyhow::Result<()> {
@@ -1290,8 +1328,12 @@ mod tests {
         let dir = tempdir().unwrap();
         let root = dir.path().join("temporary");
         let space = dir.path().join("space");
-        let obsolete = dir.path().join("obsolete.pbo");
-        let target = dir.path().join("current.pbo");
+        let repository = dir.path().join("repository");
+        let addon = repository.join("@mod_01");
+        let removed_dir = addon.join("addons");
+        fs::create_dir_all(&removed_dir).await.unwrap();
+        let obsolete = removed_dir.join("obsolete.pbo");
+        let target = repository.join("current.pbo");
         let staged = dir.path().join("current.pbo.foxy.part");
         fs::write(&obsolete, b"approved for removal").await.unwrap();
         fs::write(&target, b"original").await.unwrap();
@@ -1300,14 +1342,27 @@ mod tests {
             .await
             .unwrap();
         session.manifest.owner_space_dir = Some(space.clone());
-        session.manifest.local_path = dir.path().to_str().unwrap().to_string();
+        session.manifest.local_path = repository.to_str().unwrap().to_string();
         session.persist_manifest().await.unwrap();
         session.remove_file(0, &obsolete).await.unwrap();
         session.promote_file(7, &staged, &target).await.unwrap();
         fs::remove_file(sidecar_bak_path(&obsolete)).await.unwrap();
+        fs::remove_dir(&removed_dir).await.unwrap();
+        fs::remove_dir(&addon).await.unwrap();
         assert!(session.restore_all(None).await.is_err());
         let session_dir = session.session_dir.clone();
         drop(session);
+
+        let offline = dir.path().join("offline");
+        fs::rename(&repository, &offline).await.unwrap();
+        assert!(
+            UpdateRollbackSession::cleanup_stale_sessions(&root, None)
+                .await
+                .is_err()
+        );
+        assert!(session_dir.exists());
+        assert!(!space.join("interrupted_updates/unrestorable").exists());
+        fs::rename(&offline, &repository).await.unwrap();
 
         for _ in 0..2 {
             UpdateRollbackSession::cleanup_stale_sessions(&root, None)
