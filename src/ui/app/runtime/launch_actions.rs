@@ -40,17 +40,20 @@ impl LaunchActionState {
     pub(crate) fn awaits_consent(&self) -> bool {
         self.consent.is_some()
     }
+    #[cfg(any(target_os = "windows", test))]
     pub(crate) fn shutdown_sample_is_ready(&self) -> bool {
         self.shutdown_sample_generation
             .is_some_and(|expected| expected == self.gameplay_sample_generation)
     }
 
+    #[cfg(any(target_os = "windows", test))]
     pub(crate) fn request_shutdown_sample(&mut self) {
         self.gameplay_receiver = None;
         self.gameplay_checked_at = None;
         self.shutdown_sample_generation = Some(self.gameplay_sample_generation.wrapping_add(1));
     }
 
+    #[cfg(target_os = "windows")]
     pub(crate) fn ensure_shutdown_sample_ready(&mut self) -> bool {
         if self.shutdown_sample_generation.is_none() {
             self.request_shutdown_sample();

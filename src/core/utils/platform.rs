@@ -82,7 +82,7 @@ pub fn open_with_default_app(path: &Path) -> Result<(), String> {
             .arg(path)
             .spawn()
             .map_err(|err| format!("Failed to open {}: {}", path.display(), err))?;
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(target_os = "linux")]
@@ -106,10 +106,10 @@ pub fn open_with_default_app(path: &Path) -> Result<(), String> {
                 }
             }
         }
-        return Err(format!(
+        Err(format!(
             "Failed to open {}: no supported Linux opener found in PATH",
             path.display()
-        ));
+        ))
     }
 
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]

@@ -411,10 +411,10 @@ pub fn sample_process_memory() -> ProcessMemoryStats {
         if let Some(close_paren) = stat.rfind(')') {
             let fields_after_comm: Vec<&str> = stat[close_paren + 1..].split_whitespace().collect();
             // Field index 0 after ')' is state (field 3 in proc(5)), minor faults is field 10 = index 7
-            if fields_after_comm.len() > 7 {
-                if let Ok(faults) = fields_after_comm[7].parse::<u64>() {
-                    stats.page_fault_count = Some(faults);
-                }
+            if fields_after_comm.len() > 7
+                && let Ok(faults) = fields_after_comm[7].parse::<u64>()
+            {
+                stats.page_fault_count = Some(faults);
             }
         }
     }
@@ -496,7 +496,7 @@ pub fn sample_process_virtual_memory_map() -> Option<ProcessVirtualMemoryMap> {
         }
     }
 
-    top_regions.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    top_regions.sort_by_key(|region| std::cmp::Reverse(region.size_bytes));
     top_regions.truncate(8);
 
     Some(ProcessVirtualMemoryMap {

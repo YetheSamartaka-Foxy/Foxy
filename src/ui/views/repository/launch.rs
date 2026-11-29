@@ -355,22 +355,19 @@ impl Foxy {
                 self.show_game_build_launch_error(effective, repo_name);
                 return LaunchDispatchResult::Failed;
             }
-            let game = module.display_name().to_string();
-            let install_dir = module
-                .install_dir_from_settings(&self.settings_view_state)
-                .trim()
-                .to_string();
             #[cfg(target_os = "linux")]
-            {
-                let _ = install_dir;
-                self.show_error_toast(
-                    self.t(
-                        "Could not find the Steam client. Set the Steam directory in Settings or start it manually.",
-                    ),
-                );
-            }
+            self.show_error_toast(
+                self.t(
+                    "Could not find the Steam client. Set the Steam directory in Settings or start it manually.",
+                ),
+            );
             #[cfg(not(target_os = "linux"))]
             {
+                let game = module.display_name().to_string();
+                let install_dir = module
+                    .install_dir_from_settings(&self.settings_view_state)
+                    .trim()
+                    .to_string();
                 if install_dir.is_empty() {
                     self.show_error_toast(self.t_fmt(
                         "{game} directory is not configured. Set it in Game space settings.",

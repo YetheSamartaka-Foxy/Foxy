@@ -11,7 +11,7 @@ use crate::core::api::SyncMode;
 use crate::ui::app::debug_modals::DebugModal;
 use crate::ui::app::runtime::frame_cost::{FrameSection, SectionTimer};
 use crate::ui::app::{Foxy, FoxyView};
-use crate::ui::tray::{TrayEvent, TrayManager};
+use crate::ui::tray::TrayManager;
 
 /// Frames kept for the stall percentiles: a few seconds at a probe-driven
 /// repaint rate.
@@ -135,15 +135,10 @@ impl Foxy {
     }
 
     fn handle_tray_events(&mut self, ctx: &egui::Context) {
-        let mut restore_requested = false;
-
-        if let Some(tray_manager) = self.tray_manager.as_mut() {
-            for event in tray_manager.drain_events() {
-                if matches!(event, TrayEvent::RestoreRequested) {
-                    restore_requested = true;
-                }
-            }
-        }
+        let restore_requested = self
+            .tray_manager
+            .as_mut()
+            .is_some_and(TrayManager::take_restore_request);
 
         if restore_requested {
             if let Some(tray_manager) = self.tray_manager.as_ref() {

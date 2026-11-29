@@ -3,7 +3,7 @@ use crate::core::db::{FoxyDb, params};
 use crate::core::models::context::FoxyContext;
 use crate::core::utils::speed_of_light::{SolLight, op_id_extra, sol_line};
 use crate::ui::types::HashIoProfilePreference;
-use chrono::{DateTime, Duration as ChronoDuration, SecondsFormat, Utc};
+use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use log::{info, warn};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -14,7 +14,6 @@ const METHOD: &str = "windows_unbuffered_existing_files_v1";
 const MAX_PROBE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_FILE_BYTES: u64 = 128 * 1024 * 1024;
 const MIN_PROBE_BYTES: u64 = 64 * 1024 * 1024;
-const BLOCK_BYTES: usize = 8 * 1024 * 1024;
 const ALIGNMENT: u64 = 4096;
 const MAX_FILES: usize = 16;
 
@@ -146,10 +145,12 @@ fn probe_unbuffered(
     files: Vec<(PathBuf, u64)>,
     cancel: Option<watch::Receiver<bool>>,
 ) -> std::io::Result<Option<ReadMeasurement>> {
+    use chrono::SecondsFormat;
     use std::fs::OpenOptions;
     use std::io::{Error, ErrorKind};
     use std::os::windows::fs::{FileExt, OpenOptionsExt};
 
+    const BLOCK_BYTES: usize = 8 * 1024 * 1024;
     const FILE_FLAG_NO_BUFFERING: u32 = 0x2000_0000;
     const FILE_FLAG_SEQUENTIAL_SCAN: u32 = 0x0800_0000;
     if files.iter().map(|(_, bytes)| bytes).sum::<u64>() < MIN_PROBE_BYTES {
@@ -333,6 +334,7 @@ pub(super) async fn log_storage_read_measurement(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::SecondsFormat;
 
     #[test]
     fn measurement_expires_after_thirty_days() {

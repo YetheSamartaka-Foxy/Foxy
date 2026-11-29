@@ -67,7 +67,7 @@ impl TotalWarWarhammer3Module {
         GenericRunScriptModule::new(&TWWH3_CONFIG)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "windows"))]
     pub fn build_launch_with_manifest_mode(
         &self,
         plan: &LaunchPlan,

@@ -1,7 +1,3 @@
-pub enum TrayEvent {
-    RestoreRequested,
-}
-
 #[cfg(not(target_os = "windows"))]
 pub struct TrayManager;
 
@@ -16,8 +12,8 @@ impl TrayManager {
 
     pub fn hide_icon(&self) {}
 
-    pub fn drain_events(&mut self) -> Vec<TrayEvent> {
-        Vec::new()
+    pub fn take_restore_request(&mut self) -> bool {
+        false
     }
 
     /// Returns whether the system tray is available on this platform.
@@ -28,7 +24,6 @@ impl TrayManager {
 
 #[cfg(target_os = "windows")]
 mod windows {
-    use super::TrayEvent;
     use egui::Context;
     use std::ffi::OsStr;
     use std::iter;
@@ -57,6 +52,10 @@ mod windows {
         Show,
         Hide,
         Shutdown,
+    }
+
+    enum TrayEvent {
+        RestoreRequested,
     }
 
     struct TrayWindowState {
@@ -95,12 +94,13 @@ mod windows {
             let _ = self.command_tx.send(TrayCommand::Hide);
         }
 
-        pub fn drain_events(&mut self) -> Vec<TrayEvent> {
-            let mut events = Vec::new();
+        /// Drain pending tray events; true when one asked to restore the window.
+        pub fn take_restore_request(&mut self) -> bool {
+            let mut requested = false;
             while let Ok(event) = self.event_rx.try_recv() {
-                events.push(event);
+                requested |= matches!(event, TrayEvent::RestoreRequested);
             }
-            events
+            requested
         }
 
         pub fn is_available() -> bool {

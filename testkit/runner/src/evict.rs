@@ -6,7 +6,7 @@
 //! manager flush and purge its cached pages when no cached handle remains,
 //! which is the state a user's first check after a reboot sees.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::{Value, json};
 use std::{path::Path, time::Instant};
 
@@ -40,6 +40,7 @@ pub fn evict_directory(root: &Path) -> Result<Value> {
 
 #[cfg(windows)]
 fn evict_file(path: &Path) -> Result<u64> {
+    use anyhow::Context;
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_NO_BUFFERING;
     let file = std::fs::OpenOptions::new()

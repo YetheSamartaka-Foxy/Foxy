@@ -296,7 +296,11 @@ mod tests {
             .unwrap();
         let selected = owner.join("@mod_01");
         assert_eq!(
-            linked_targets_for_write_roots(&[owner.clone()], Some(&[selected.clone()])).unwrap(),
+            linked_targets_for_write_roots(
+                std::slice::from_ref(&owner),
+                Some(std::slice::from_ref(&selected))
+            )
+            .unwrap(),
             vec![
                 (owner, outer_target.path().canonicalize().unwrap()),
                 (selected, addon_target.path().canonicalize().unwrap())

@@ -54,33 +54,37 @@ fn available_pressure(available: u64) -> ResourcePressure {
 /// Windows commit accounting. Allocations fail once commit reaches the limit
 /// (physical memory plus pagefile), even while physical memory is still free.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) struct CommitCharge {
     pub(crate) limit: u64,
     pub(crate) available: u64,
 }
 
-impl CommitCharge {
-    #[cfg(windows)]
-    pub(crate) fn sample() -> Option<Self> {
-        use std::mem::{size_of, zeroed};
-        use winapi::um::sysinfoapi::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+/// Commit limit and remaining commit in bytes. Other platforms do not refuse
+/// allocations at a system commit limit by default, so they report none.
+#[cfg(windows)]
+fn os_commit_charge() -> Option<(u64, u64)> {
+    use std::mem::{size_of, zeroed};
+    use winapi::um::sysinfoapi::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
-        // SAFETY: MEMORYSTATUSEX is plain data sized through `dwLength`, and
-        // Windows only writes into it.
-        unsafe {
-            let mut status: MEMORYSTATUSEX = zeroed();
-            status.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
-            (GlobalMemoryStatusEx(&mut status) != 0).then_some(Self {
-                limit: status.ullTotalPageFile,
-                available: status.ullAvailPageFile,
-            })
-        }
+    // SAFETY: MEMORYSTATUSEX is plain data sized through `dwLength`, and
+    // Windows only writes into it.
+    unsafe {
+        let mut status: MEMORYSTATUSEX = zeroed();
+        status.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
+        (GlobalMemoryStatusEx(&mut status) != 0)
+            .then_some((status.ullTotalPageFile, status.ullAvailPageFile))
     }
+}
 
-    #[cfg(not(windows))]
+#[cfg(not(windows))]
+fn os_commit_charge() -> Option<(u64, u64)> {
+    None
+}
+
+impl CommitCharge {
     pub(crate) fn sample() -> Option<Self> {
-        None
+        let (limit, available) = os_commit_charge()?;
+        Some(Self { limit, available })
     }
 
     /// A limit at or below physical memory means no pagefile backs commit, so
@@ -322,6 +326,15 @@ mod tests {
         assert!(commit.limit > 0);
         assert!(commit.available <= commit.limit);
         assert!(ResourceProfile::sample().commit.is_some());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn commit_is_unknown_off_windows_and_swap_is_logged() {
+        assert_eq!(CommitCharge::sample(), None);
+        let profile = ResourceProfile::sample();
+        assert_eq!(profile.commit, None);
+        assert!(profile.summary().contains(" swap_used="));
     }
 
     #[test]

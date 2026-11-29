@@ -178,6 +178,7 @@ fn overlay_mode() -> Option<String> {
     Some(overlay_mode_name(guid.Data1, guid.Data2, guid.Data3, guid.Data4).to_owned())
 }
 
+#[cfg(any(windows, test))]
 fn overlay_mode_name(data1: u32, data2: u16, data3: u16, data4: [u8; 8]) -> &'static str {
     match (data1, data2, data3, data4) {
         (0, 0, 0, [0, 0, 0, 0, 0, 0, 0, 0]) => "balanced",

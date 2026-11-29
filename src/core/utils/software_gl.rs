@@ -49,6 +49,7 @@ pub fn is_software_renderer(name: &str) -> bool {
 ///
 /// Microsoft's virtual adapters (Basic Display, Basic Render, Remote Display,
 /// Hyper-V Video, vendor `VEN_1414`) are not that. An empty name is not either.
+#[cfg(any(windows, test))]
 pub fn is_hardware_display(device_string: &str, device_id: &str) -> bool {
     let name = device_string.trim();
     if name.is_empty() {
