@@ -16,10 +16,10 @@ use std::time::{Duration, Instant};
 
 /// Gemini model and thinking level of each role; the main session picks its own.
 pub const ROLE_MODELS: &[(&str, &str)] = &[
-    ("explorer", "gemini-3.8-flash-medium"),
-    ("worker", "gemini-4-hydrogen-medium"),
-    ("reviewer", "gemini-4-hydrogen-high"),
-    ("async-safety-reviewer", "gemini-4-hydrogen-high"),
+    ("explorer", "gemini-4-hydrogen-low"),
+    ("worker", "gemini-4-hydrogen-high"),
+    ("reviewer", "gemini-4-neon-high"),
+    ("async-safety-reviewer", "gemini-4-neon-high"),
 ];
 const ROLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const PRINT_TIMEOUT: &str = "1740s";

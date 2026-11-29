@@ -63,16 +63,16 @@ Report concrete failure scenarios with file:line evidence. Do not edit or run bu
 
 ## Antigravity
 
-Pick the main session's model and thinking level in the app's model selector or with `agy --model <id>`: `gemini-4-hydrogen-high` for routine work, `gemini-4-neon-high` or `gemini-4-neon-xhigh` for hard, long-horizon work (Orchestrator (Neon) also pairs Neon planning with Hydrogen execution). Each role runs on its own model and level, listed in `ROLE_MODELS` in `tools/agent-check/src/antigravity.rs`:
+Use `gemini-4-hydrogen-high` for routine main sessions and `gemini-4-neon-xhigh` for large orchestration tasks. Select the model in the app or pass its ID to `agy --model`. Each delegated role uses its own pin from `ROLE_MODELS` in `tools/agent-check/src/antigravity.rs`.
 
-Gemini 4 Carbon, Claude Fable and Codex `gpt-6-astra` have limited usage and are owner's-choice models. Never choose one for a main session or role on the agent's own initiative. A session the owner starts on one carries on as it is; Antigravity roles still use their own Flash or Hydrogen pins and never inherit the session model.
+Gemini 4 Carbon, Claude Fable and Codex `gpt-6-astra` have limited usage and are owner's-choice models. Never choose one for a main session or role on the agent's own initiative. Antigravity roles use their Hydrogen and Neon pins regardless of the owner's session model.
 
 | Role | Gemini model |
 | --- | --- |
-| `explorer` | `gemini-3.8-flash-medium` |
-| `worker` | `gemini-4-hydrogen-medium` |
-| `reviewer` | `gemini-4-hydrogen-high` |
-| `async-safety-reviewer` | `gemini-4-hydrogen-high` |
+| `explorer` | `gemini-4-hydrogen-low` |
+| `worker` | `gemini-4-hydrogen-high` |
+| `reviewer` | `gemini-4-neon-high` |
+| `async-safety-reviewer` | `gemini-4-neon-high` |
 
 To delegate, the main agent runs the role in the terminal, from the app or the CLI, and reads the printed answer:
 
@@ -80,10 +80,10 @@ To delegate, the main agent runs the role in the terminal, from the app or the C
 cargo agent-check role --list
 cargo agent-check role explorer "<brief>"
 cargo agent-check role reviewer --brief-file <path>
-cargo agent-check role reviewer --model gemini-4-neon-high --brief-file <path>
+cargo agent-check role worker --model gemini-4-neon-medium --brief-file <path>
 ```
 
-`--model <id>` overrides a role's model only when the owner names one, for example `gemini-4-neon-high` or `gemini-4-neon-xhigh` for one hard review. `cargo agent-check models` reports whether these pins are still offered; [agent model check](../skills/foxy-agent-model-check/SKILL.md) decides, conservatively, whether one changes. The delegation contract above applies unchanged. Antigravity's built-in subagent tool is not used: a subagent file cannot name a model or a thinking level, only a coarse class that Google maps on its servers. A role started as `agy --agent <role> --model <id>` runs exactly that model and level, so the generated role files set `subagent: false`.
+`--model <id>` overrides a role's model when the owner names one. The worker can also use `gemini-4-neon-medium`. `cargo agent-check models` reports whether these pins are still offered. The [agent model check](../skills/foxy-agent-model-check/SKILL.md) workflow governs changes. Antigravity's built-in subagent tool is not used: a subagent file cannot name a model or a thinking level, only a coarse class that Google maps on its servers. A role started as `agy --agent <role> --model <id>` runs exactly that model and level, so the generated role files set `subagent: false`.
 
 A headless session cannot ask for permission. The launcher passes session-only rules with `toolPermission: request-review`, so an action outside them is refused even when the owner runs Antigravity without prompts:
 

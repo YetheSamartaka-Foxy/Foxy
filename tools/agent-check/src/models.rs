@@ -291,8 +291,8 @@ mod tests {
     #[test]
     fn gemini_ids_split_into_version_family_and_effort() {
         assert_eq!(
-            parse_gemini("gemini-3.8-flash-medium"),
-            Some((vec![3, 8], "flash".to_owned(), Some("medium".to_owned())))
+            parse_gemini("gemini-4.1-hydrogen-medium"),
+            Some((vec![4, 1], "hydrogen".to_owned(), Some("medium".to_owned())))
         );
         assert_eq!(
             parse_gemini("gemini-4-hydrogen-xhigh"),
@@ -319,16 +319,14 @@ mod tests {
 
     #[test]
     fn missing_pins_and_newer_models_are_reported() {
-        let pins = [
-            pin("gemini-3.8-flash-medium"),
-            pin("gemini-4-hydrogen-high"),
-        ];
+        let pins = [pin("gemini-4-hydrogen-low"), pin("gemini-4-neon-high")];
         let found = findings(
             &pins,
             Some(&listed(&[
-                "gemini-3.8-flash-medium",
+                "gemini-4-neon-high",
                 "gemini-4.1-hydrogen-high",
                 "gemini-5-neon-high",
+                "gemini-5-helium-high",
             ])),
         );
         let kinds = found
@@ -337,15 +335,16 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(kinds.contains(&(
             Kind::Missing,
-            "explorer: gemini-4-hydrogen-high is not listed"
+            "explorer: gemini-4-hydrogen-low is not listed"
         )));
         assert!(kinds.contains(&(
             Kind::Candidate,
             "newer hydrogen listed: gemini-4.1-hydrogen-high"
         )));
+        assert!(kinds.contains(&(Kind::Candidate, "newer neon listed: gemini-5-neon-high")));
         assert!(kinds.contains(&(
             Kind::Candidate,
-            "new Gemini generation listed: gemini-5-neon-high"
+            "new Gemini generation listed: gemini-5-helium-high"
         )));
     }
 
@@ -353,7 +352,7 @@ mod tests {
     fn a_signed_out_list_is_unchecked_not_missing() {
         let found = findings(
             &[pin("gemini-4-hydrogen-high")],
-            Some(&listed(&["gemini-3.8-flash-low"])),
+            Some(&listed(&["claude-sonnet-5-5-low"])),
         );
         assert!(found.iter().all(|finding| finding.kind == Kind::Unchecked));
         let found = findings(&[pin("gemini-4-hydrogen-high")], None);
@@ -363,11 +362,11 @@ mod tests {
     #[test]
     fn current_pins_give_no_change() {
         let found = findings(
-            &[pin("gemini-3.8-flash-medium"), pin("gemini-4-neon-high")],
+            &[pin("gemini-4-hydrogen-low"), pin("gemini-4-neon-high")],
             Some(&listed(&[
-                "gemini-3.8-flash-medium",
-                "gemini-4-neon-high",
                 "gemini-4-hydrogen-low",
+                "gemini-4-neon-high",
+                "gemini-4-hydrogen-high",
                 "gemini-5-argon-high",
             ])),
         );
