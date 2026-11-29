@@ -5,6 +5,7 @@
 ## Changed
 - The client CLI lists linked folders and storage changes that need approval before a download and gives separate flags for each approval.
 - Translated the interrupted-update notice, the shared-file refresh warning, and the editor's addon selection hint into every bundled language.
+- On Windows computers without a pagefile, Auto memory pressure also checks how much memory Windows can still give to programs, so checks and downloads work on fewer files at once before Windows starts refusing memory, even while some RAM still looks free. The log records this commit limit and what is left of it instead of a misleading swap figure.
 
 ## Fixed
 - Foxy discards staged download data from an older publication. It retries checksum failures automatically, including a whole-file transfer that restarts from byte zero after a dropped connection. If recovery runs out of attempts, Foxy restores the previous files where possible and keeps the update pending.

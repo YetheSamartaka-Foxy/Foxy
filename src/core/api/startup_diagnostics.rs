@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use crate::core::api::quick_scan::StartupRepositoryInstance;
 use crate::core::models::repository_limits::repository_path_limits;
 use crate::core::utils::format::{sanitize_log_path, sanitize_log_url};
+use crate::core::utils::resource_profile::CommitCharge;
 use crate::core::utils::storage_compat::{
     SIDECAR_SUFFIX_RESERVE, StorageIssue, StorageIssueCode, StorageIssueSeverity, StorageRoleKind,
     VolumeProber, WINDOWS_MAX_PATH_CHARS, evaluate_volume, storage_role_kind,
@@ -337,13 +338,19 @@ pub fn startup_system_diagnostics_lines(storage_paths: &[StartupStoragePath]) ->
     ));
     lines.push(locale_summary_line());
     lines.push(cpu_summary_line(&system));
+    let memory_detail = match CommitCharge::sample() {
+        Some(commit) => commit.summary(system.total_memory()),
+        None => format!(
+            "swap_total={} swap_used={}",
+            format_bytes(system.total_swap()),
+            format_bytes(system.used_swap())
+        ),
+    };
     lines.push(format!(
-        "memory: total={} available={} used={} swap_total={} swap_used={}",
+        "memory: total={} available={} used={} {memory_detail}",
         format_bytes(system.total_memory()),
         format_bytes(system.available_memory()),
         format_bytes(system.used_memory()),
-        format_bytes(system.total_swap()),
-        format_bytes(system.used_swap())
     ));
     lines.push(uptime_summary_line());
     lines.push(power_summary_line());
