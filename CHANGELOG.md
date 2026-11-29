@@ -1,6 +1,7 @@
 # 1.2.4
 ## Added
 - The server CLI stamps repository and repository-space manifests with its version and source commit. Foxy records that information when fetching addon manifests, and the server tool keeps a history of successful publications next to the output folder.
+- Repository spaces can give each repository a short description. Foxy shows it under the repository in the space's Available repositories list, on the repository's page, and when you hover the repository in the sidebar, and the space's filter field searches it. Server tool: `create-space` accepts an optional `description` for each repository and publishes it in `repository_space.json`. Spaces without descriptions keep their existing checksum.
 
 ## Changed
 - The client CLI lists linked folders and storage changes that need approval before a download and gives separate flags for each approval.
