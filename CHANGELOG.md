@@ -1,3 +1,18 @@
+# 1.2.4
+## Added
+- The server CLI stamps repository and repository-space manifests with its version and source commit. Foxy records that information when fetching addon manifests, and the server tool keeps a history of successful publications next to the output folder.
+
+## Changed
+- The client CLI lists linked folders and storage changes that need approval before a download and gives separate flags for each approval.
+- Translated the interrupted-update notice, the shared-file refresh warning, and the editor's addon selection hint into every bundled language.
+
+## Fixed
+- Foxy discards staged download data from an older publication. It retries checksum failures automatically, including a whole-file transfer that restarts from byte zero after a dropped connection. If recovery runs out of attempts, Foxy restores the previous files where possible and keeps the update pending.
+- Interrupted updates preserve recovery backups and redownload managed files that could not be restored. A file held open by the game no longer prevents cleanup of the other approved removals.
+- Repository updates rebuild incomplete download plans in the same action. Newly enabled addons fetch their missing file metadata before updating, and the check distinguishes missing files from files whose integrity could not be verified.
+- If a repository sharing an addon cannot be reached, Foxy can check the shared files against that repository's last known publication and shows which repositories could not be refreshed.
+- The editor launch dialog keeps the external addons you select for that launch. Server joins handle required addons and Creator DLC metadata correctly and avoid duplicate launch entries.
+
 # 1.2.3
 ## Added
 - Install or update Foxy with one command on Windows, Linux, and macOS. Running the command again updates your copy and keeps saved repositories, settings, and databases. The README and User Guide list every install option and how to remove Foxy.

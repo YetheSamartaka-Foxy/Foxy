@@ -1,0 +1,102 @@
+{
+  "id": "state-u01-grown-files-one-click-ssd",
+  "kind": "perf",
+  "description": "Server republishes every file larger than the installed copy, as an ordinary addon update does. The older, shorter local files are ordinary repair work: Refresh must offer the update and the first Download must finish, through both the Refresh path and the startup-check path. Guards the 1.2.2-1.2.3 regression where reading a short file past its end made the check incomplete, withheld the update, and needed a second click.",
+  "build": "release",
+  "harness": "gui",
+  "timeout_s": 900,
+  "origin": {
+    "root": "${RUN_DIR}/origin-v1",
+    "port": 18301,
+    "synthetic": [
+      { "root": "${RUN_DIR}/origin-v1", "seed": 20261129, "mods": 2, "files_per_mod": 6, "file_bytes": 262144 },
+      { "root": "${RUN_DIR}/origin-v2", "seed": 20261130, "mods": 2, "files_per_mod": 6, "file_bytes": 393216 },
+      { "root": "${RUN_DIR}/origin-v3", "seed": 20261131, "mods": 2, "files_per_mod": 6, "file_bytes": 524288 }
+    ]
+  },
+  "repository": {
+    "name": "RepoAlpha",
+    "address": "http://127.0.0.1:18301/",
+    "path": "${RUN_DIR}/repo-alpha",
+    "space_id": null,
+    "auto_recheck_on_launch": true,
+    "auto_quick_scan_on_launch": true
+  },
+  "operations": [
+    { "op": "download", "label": "seed-v1", "setup_once": true, "wait_timeout_s": 180 },
+    { "op": "capture-file-state", "label": "version-one", "setup_once": true },
+    { "op": "origin-switch", "root": "${RUN_DIR}/origin-v2" },
+    {
+      "op": "remote-refresh",
+      "label": "refresh-offers-grown-files",
+      "wait_timeout_s": 180,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 }
+      ]
+    },
+    { "op": "assert-pending-update-count", "minimum": 2, "maximum": 2, "addons": ["@synthetic_000", "@synthetic_001"] },
+    {
+      "op": "download",
+      "label": "first-click-after-refresh",
+      "wait_timeout_s": 240,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 },
+        { "path": "summary.files_updated", "min": 12 }
+      ]
+    },
+    { "op": "assert-file-state", "label": "version-one", "comparison": "different" },
+    {
+      "op": "quick-check",
+      "label": "clean-after-refresh-update",
+      "keep_hash_record": true,
+      "wait_timeout_s": 120,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 }
+      ]
+    },
+    { "op": "assert-pending-update-count", "minimum": 0, "maximum": 0 },
+    { "op": "origin-switch", "root": "${RUN_DIR}/origin-v3" },
+    { "op": "startup", "label": "startup-finds-grown-files", "wait_timeout_s": 240 },
+    { "op": "assert-pending-update-count", "minimum": 2, "maximum": 2, "addons": ["@synthetic_000", "@synthetic_001"] },
+    {
+      "op": "download",
+      "label": "first-click-after-startup",
+      "wait_timeout_s": 240,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 },
+        { "path": "summary.files_updated", "min": 12 }
+      ]
+    },
+    {
+      "op": "quick-check",
+      "label": "clean-after-startup-update",
+      "keep_hash_record": true,
+      "wait_timeout_s": 120,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 }
+      ]
+    },
+    { "op": "assert-pending-update-count", "minimum": 0, "maximum": 0 }
+  ],
+  "repetitions": 1,
+  "warmup": false,
+  "settings": { "auto_recheck_on_launch": true, "auto_quick_scan_on_launch": true },
+  "guards": {
+    "require_storage_class": "ssd",
+    "require_no_other_foxy": true,
+    "require_clean_worktree": false,
+    "fail_on_db_wipe": true,
+    "max_run_gb": 1,
+    "oracle_command": ["${REPO_ROOT}/target/release/foxy-testkit-oracle.exe", "--repository-path", "${REPOSITORY_PATH}"]
+  }
+}

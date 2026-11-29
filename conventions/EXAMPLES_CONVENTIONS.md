@@ -7,7 +7,7 @@
   - `examples/json/appdata/games/twwh3/` (`game_settings.json`, `repositories.json`, `repository_spaces.json`, `extra_files.json`, `workshop.json`)
   - `examples/json/appdata/games/reforger/` (`game_settings.json`, `repositories.json`, `repository_spaces.json`, `extra_files.json`, `workshop.json`, `reforger_addons.json`)
   - `examples/json/appdata/games/generic/` (`game_settings.json`, `repositories.json`, `repository_spaces.json`, `extra_files.json`, `workshop.json`)
-  - `examples/json/remote_repositories/` (`repository_space.json`, `repo.json`)
+  - `examples/json/remote_repositories/` (`repository_space.json`, `repo.json`, `foxy_addons.json`)
   - `examples/json/server_backend/` (`space.json`, the `foxy-server-backend-cli create-space` input; `reforger_config.json`, a `create` config with `"game": "reforger"`; `generic_config.json`, a custom game `create` config with `"game": "generic"`, `"chunking": "content"`, and a `gameBuild`; `reforger_server_mods.json`, an exported `game.mods` fragment)
   - `examples/json/foxyshare_manifest.json` (the `share.json` inside a `.foxyshare` bundle)
   - `examples/json/active_update_session.json` (one entry in a space's `game_settings.json` `active_update_sessions`; both sessions and `update_summary_notices` carry `local_path` alongside `repository_url` to preserve installation identity)

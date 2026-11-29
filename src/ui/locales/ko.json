@@ -1,4 +1,8 @@
 {
+    "Ticked addons stay loaded for this editor launch.": "선택한 애드온은 이번 편집기 실행 동안 계속 로드됩니다.",
+    "Could not refresh {repositories}. Foxy is checking shared files against their last known versions.": "{repositories}을(를) 새로 고칠 수 없습니다. Foxy가 공유 파일을 마지막으로 확인된 버전과 비교하고 있습니다.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept.": "중단된 업데이트를 복구하는 동안 Foxy가 파일 {count}개를 다시 다운로드했습니다. 남은 복구 백업은 보존했습니다.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept..one": "중단된 업데이트를 복구하는 동안 Foxy가 파일 {count}개를 다시 다운로드했습니다. 남은 복구 백업은 보존했습니다.",
     "Create folder": "폴더 생성",
     "New folder": "새 폴더",
     "Edit folder": "폴더 수정",

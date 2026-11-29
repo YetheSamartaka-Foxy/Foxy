@@ -890,6 +890,11 @@ async fn calculate_whole_file_checksum_monitored(
             expected_len
         );
         metrics.total_elapsed = started.elapsed();
+        if metadata.is_file() {
+            // A different length proves the bytes differ: ordinary repair work, not a
+            // read failure that would leave the check incomplete.
+            return (Some(String::new()), None, metrics, None, false);
+        }
         return (
             None,
             None,
@@ -3124,16 +3129,43 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn whole_file_checksum_skips_length_mismatch() {
+    async fn whole_file_length_change_is_a_mismatch_not_an_unreadable_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("file.bin");
         std::fs::write(&path, b"hello").unwrap();
         let expected = blake3::hash(b"hello").to_hex().to_uppercase();
 
-        let (checksum, _, metrics, _, _) = calculate_whole_file_checksum_monitored(
+        for expected_len in [3, 10] {
+            let (checksum, content_hash, metrics, issue, cancelled) =
+                calculate_whole_file_checksum_monitored(
+                    path.to_string_lossy().to_string(),
+                    expected.clone(),
+                    expected_len,
+                    Arc::new(Semaphore::new(1)),
+                    None,
+                    Arc::new(super::super::evidence::HashEvidenceState::default()),
+                    None,
+                )
+                .await;
+
+            assert_eq!(checksum.as_deref(), Some(""), "{expected_len}");
+            assert!(content_hash.is_none());
+            assert_eq!(issue, None, "{expected_len}");
+            assert!(!cancelled);
+            assert_eq!(metrics.hashed_bytes, 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn whole_file_target_that_is_a_directory_stays_unreadable() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file.bin");
+        std::fs::create_dir(&path).unwrap();
+
+        let (checksum, _, _, issue, _) = calculate_whole_file_checksum_monitored(
             path.to_string_lossy().to_string(),
-            expected,
-            10,
+            blake3::hash(b"hello").to_hex().to_uppercase(),
+            5,
             Arc::new(Semaphore::new(1)),
             None,
             Arc::new(super::super::evidence::HashEvidenceState::default()),
@@ -3142,7 +3174,10 @@ mod tests {
         .await;
 
         assert!(checksum.is_none());
-        assert_eq!(metrics.hashed_bytes, 0);
+        assert_eq!(
+            issue,
+            Some(super::super::evidence::HashIssueKind::Unreadable)
+        );
     }
 
     fn normal_resources() -> ResourceProfile {

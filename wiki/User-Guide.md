@@ -289,7 +289,7 @@ If the published space no longer lists a repository you installed through it, th
 
 A repository space can define a common local folder for all its repositories. When a repository belongs to a space, its local path is inherited from the space's shared path and cannot be changed individually. Required repositories of the space are added automatically and see the same shared folder.
 
-If an update through a repository space would install incompatible versions into that shared folder, Foxy blocks it and identifies the conflicting repositories. Foxy refreshes the affected addon manifests before reporting a version conflict, so stale cached file metadata does not block compatible updates. For ordinary repository entries that share a folder, Foxy warns which repositories need another version and lets the requested update proceed; it never reports incompatible copies as current.
+Foxy refreshes overlapping repository-space members before writing shared files. If a member is offline, Foxy tells you and compares against that member's last known checksums. Matching shared files can update, and Foxy keeps any files that the offline member may still need. Incompatible shared files and overlaps without a usable checksum stop the update and identify the affected members. For ordinary repository entries that share a folder, Foxy warns about version conflicts and lets the requested update proceed.
 
 If only some of a repository's addons are installed in the shared folder, Foxy can check it and offer to download the rest. Addons already installed by another repository do not cause a wrong-folder warning for addons that have never been downloaded. Foxy still pauses if the configured folder is missing, files appear under unexpected paths, or most content with saved local verification state has disappeared.
 
@@ -401,7 +401,13 @@ You can cancel an active sync while Foxy is hashing or downloading. Foxy stops p
 
 Closing Foxy during a sync cancels it first and waits for the update to restore previous files. If restoration takes too long, Foxy keeps the window open and offers an explicit force-quit choice that explains recovery is incomplete. A force quit preserves recovery data; Foxy reports unresolved recovery on the next start. An unexpected crash keeps completed files and recovers forward, showing the repository as interrupted until it is checked and the update can be finished.
 
-If an older update already removed approved obsolete files and their rollback copies are also gone, Foxy saves a record of those files during recovery, even if their addon folders are gone. The repository storage must be accessible. Foxy restores the available backups and shows the repository as interrupted so you can check and resume the update. Recovery still pauses when a replaced file's backup is unavailable.
+An interrupted update never stops the next one. Foxy first restores the available backups. If an older update already removed approved obsolete files and their rollback copies are also gone, Foxy saves a record of those files, even if their addon folders are gone. The same applies to a replaced file when both the file and its rollback copy are gone, for example after you deleted the addon folder of an interrupted update. Anything still unresolved when you start the next Download, such as a backup another program holds open, is recorded and kept on disk, and those files are downloaded again as part of that Download. While the repository storage cannot be reached, Foxy keeps every recovery record and waits. The repository shows as interrupted until a successful update has verified it. A recovery record that a crash left unreadable is rebuilt from its journal when possible, or set aside unchanged, so it never blocks updates.
+
+If a downloaded file fails verification, Foxy redownloads just that file in full, then tries a single stream if needed. If that stream is interrupted, Foxy retries from the start of the file to bypass the server's byte-range responses. If the repairs fail, Foxy restores the previous files where possible, refreshes the repository metadata, and retries with whole files. The update stays pending if the final verification still fails. Foxy resumes a partial download only when it can identify the same published file. After automatic recovery redownloads files, Foxy shows a brief notice and keeps any remaining recovery backups.
+
+When Foxy fetches addon manifests, its log includes the publisher's server CLI version and source commit when available. Foxy gets the stamp from the repository metadata or uses the configured space's metadata if it lists the repository. The repository and addon checksums in the log help match a failed update to the server's publication history.
+
+Leftover `.foxy.bak` backup files never block an update. Foxy removes one during a Download when the file it copied sits next to it, and keeps it when that file is gone, because it may be the last copy of something you approved for removal. A file that cannot be removed during an update, for example because another program has it open, stays in place and pending while the rest of the update completes; the next Download removes it.
 
 Pausing a repository download is remembered for that repository instance across closing and reopening Foxy. Startup shows it as pending and paused. Click **Resume** to refresh and validate the plan before Foxy transfers again. An explicit command line download also resumes that instance; checks and dry runs leave it paused. Automatic, scheduled, and bulk downloads do not start a paused instance. A canceled sync remains canceled and is not treated as a pause.
 
@@ -1024,8 +1030,11 @@ Foxy includes a full command-line interface in the same binary (`Foxy.exe` on Wi
 | `foxy repo add --address <url> --path <path>` | Add a repository |
 | `foxy repo sync --repo-name "Name" --mode remote-refresh` | Refresh a repository |
 | `foxy sync --repo-name "Name" --mode download` | Download pending updates (`sync` is short for `repo sync`) |
+| `foxy sync --repo-name "Name" --mode download --approve-linked-targets` | Approve the listed junctions or symlinks for this download |
+| `foxy sync --repo-name "Name" --mode download --approve-storage-change` | Approve the listed storage-device changes for this download |
 | `foxy repo force-redownload --repo-name "Name" --yes` | Remove local files and download everything again |
 | `foxy addon list --repo-name "Name"` | List addons for a repository |
+| `foxy addon set --repo-name "Name" --addon "@addon" --enabled true` | Enable or disable one addon (`--enabled false` disables it) |
 | `foxy profile list --repo-name "Name"` | List launch profiles |
 | `foxy profile select --repo-name "Name" --profile "Profile"` | Switch the active profile |
 | `foxy space list` | List repository spaces |

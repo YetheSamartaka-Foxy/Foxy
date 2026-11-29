@@ -92,6 +92,7 @@ fn cmd_space_sync(cli: &CliArgs, args: SpaceSyncArgs) -> Result<CommandSuccess, 
             progress_output_muted(cli),
             false,
             false,
+            super::WriteTargetApprovals::default(),
         ) {
             Ok(summary) => {
                 results.push(json!({"repository": repo.name, "ok": true, "summary": summary}))

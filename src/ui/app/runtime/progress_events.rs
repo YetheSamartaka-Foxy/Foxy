@@ -438,6 +438,22 @@ impl Foxy {
                         &[("repositories", repositories.join(", "))],
                     ));
                 }
+                ProgressEvent::UpdateNotice(notice) => match notice {
+                    crate::core::api::UpdateNotice::InterruptedUpdateRedownloaded { files } => {
+                        let message = self.i18n.tr_plural_fmt(
+                            "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept.",
+                            *files as u64,
+                            &[("count", files.to_string())],
+                        );
+                        self.show_success_toast(message);
+                    }
+                    crate::core::api::UpdateNotice::StaleSharedMetadata { repositories } => {
+                        self.show_error_toast(self.t_fmt(
+                            "Could not refresh {repositories}. Foxy is checking shared files against their last known versions.",
+                            &[("repositories", repositories.join(", "))],
+                        ));
+                    }
+                },
                 ProgressEvent::Diff { mods } => {
                     if let Some(repo_idx) = self.syncing_repository
                         && let Some((repo_address, repo_path)) = self

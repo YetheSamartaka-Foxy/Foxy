@@ -477,6 +477,12 @@ fn effective_repository(repo: &Repository) -> Repository {
     effective
 }
 
+#[derive(Clone, Copy, Default)]
+struct WriteTargetApprovals {
+    linked: bool,
+    storage_change: bool,
+}
+
 fn run_repository_sync(
     repo: &Repository,
     settings: &SettingsViewState,
@@ -484,6 +490,7 @@ fn run_repository_sync(
     quiet: bool,
     dry_run: bool,
     force_redownload: bool,
+    approvals: WriteTargetApprovals,
 ) -> Result<Value, CommandError> {
     if repo.address.trim().is_empty() {
         return Err(CommandError::validation(
@@ -518,6 +525,34 @@ fn run_repository_sync(
     }
 
     ensure_backend_ready();
+    let (repository_space_shared_path, repository_space_source, repository_space_members) =
+        if let Some(space_id) = repo.repository_space_id.as_ref() {
+            let state = AppState::load()?;
+            let space = state.spaces.iter().find(|space| &space.id == space_id);
+            let shared_path = space.map(|space| space.shared_path.clone());
+            let source = space.and_then(crate::ui::types::RepositorySpace::manifest_source);
+            let members = state
+                .repositories
+                .into_iter()
+                .filter(|member| member.repository_space_id.as_ref() == Some(space_id))
+                .map(|member| (member.address, member.path))
+                .collect();
+            (shared_path, source, members)
+        } else {
+            (None, None, Vec::new())
+        };
+    let enrolled_link_targets = if mode == SyncMode::Download {
+        let selected = (!force_redownload && !selected_mod_states.is_empty())
+            .then(|| selected_mod_states.clone());
+        approved_linked_targets(
+            repo,
+            repository_space_shared_path.as_deref(),
+            selected,
+            approvals,
+        )?
+    } else {
+        Vec::new()
+    };
     let (tx, mut rx) = broadcast::channel(512);
     let (_pause_tx, pause_rx) = watch::channel(false);
     // The sender has to outlive the worker: the pipeline treats a closed cancel
@@ -529,20 +564,12 @@ fn run_repository_sync(
         persisted_addon_selection: Some(selected_mod_states.clone()),
         prepare_download_plan: false,
         backup_local_drift: false,
-        enrolled_link_targets: Vec::new(),
+        enrolled_link_targets: enrolled_link_targets.clone(),
         interactive_hash_checks: false,
         discard_prepared_queue: false,
-        repository_space_shared_path: None,
-        repository_space_members: if let Some(space_id) = repo.repository_space_id.as_ref() {
-            AppState::load()?
-                .repositories
-                .into_iter()
-                .filter(|member| member.repository_space_id.as_ref() == Some(space_id))
-                .map(|member| (member.address, member.path))
-                .collect()
-        } else {
-            Vec::new()
-        },
+        repository_space_shared_path,
+        repository_space_source,
+        repository_space_members,
         auto_backup_directory: None,
         rollback_temp_directory: Some(if settings.temp_directory.trim().is_empty() {
             crate::core::utils::app_paths::foxy_data_dir()
@@ -586,6 +613,7 @@ fn run_repository_sync(
     let mut verification_checked_at: Option<u64> = None;
     let mut local_drift_addons = Vec::new();
     let mut cleanup_plan_files = Vec::new();
+    let mut update_notices = Vec::new();
     let mut empty_publication: Option<(bool, Vec<String>)> = None;
     let mut hash_evidence: Option<
         std::sync::Arc<crate::core::tasks::calculate_hashes::HashEvidenceState>,
@@ -681,6 +709,9 @@ fn run_repository_sync(
                         repositories.join(", ")
                     );
                 }
+                ProgressEvent::UpdateNotice(notice) => {
+                    update_notices.push(report_update_notice(notice));
+                }
                 ProgressEvent::Finished => finished = true,
                 ProgressEvent::Cancelled => {
                     failed = Some("Cancelled".to_string());
@@ -724,7 +755,7 @@ fn run_repository_sync(
     {
         let issues = hash_evidence
             .as_ref()
-            .map(|state| state.issues_snapshot())
+            .map(|state| state.blocking_issues_snapshot())
             .unwrap_or_default();
         let details = issues
             .iter()
@@ -779,6 +810,161 @@ fn run_repository_sync(
             "addons": addons,
             "local_files_retained": true
         })),
+        "linked_targets": linked_targets_json(&enrolled_link_targets),
+        "notices": update_notices,
         "elapsed_ms": started_at.elapsed().as_millis()
     }))
+}
+
+fn report_update_notice(notice: api::UpdateNotice) -> Value {
+    match notice {
+        api::UpdateNotice::InterruptedUpdateRedownloaded { files } => {
+            eprintln!(
+                "Foxy downloaded {files} file(s) again while recovering an interrupted update. Any remaining recovery backups were kept."
+            );
+            json!({ "kind": "interrupted_update_redownloaded", "files": files })
+        }
+        api::UpdateNotice::StaleSharedMetadata { repositories } => {
+            eprintln!(
+                "Could not refresh {}. Foxy is checking shared files against their last known versions.",
+                repositories.join(", ")
+            );
+            json!({ "kind": "stale_shared_metadata", "repositories": repositories })
+        }
+    }
+}
+
+fn linked_targets_json(targets: &[api::LinkedTargetPreview]) -> Value {
+    Value::Array(
+        targets
+            .iter()
+            .map(|target| {
+                json!({
+                    "link_path": target.link_path,
+                    "target_path": target.target_path,
+                    "storage_changed": target.storage_changed,
+                    "affected_repositories": target.affected_repositories,
+                })
+            })
+            .collect(),
+    )
+}
+
+fn approved_linked_targets(
+    repo: &Repository,
+    shared_root: Option<&str>,
+    selected: Option<Vec<(String, bool)>>,
+    approvals: WriteTargetApprovals,
+) -> Result<Vec<api::LinkedTargetPreview>, CommandError> {
+    use api::check_contracts::{
+        exclude_accepted_empty_addons, preview_linked_targets_in_space, selected_mod_write_roots,
+    };
+
+    let space_dir = crate::core::game::spaces::active_game_space_dir();
+    let write_roots = selected
+        .map(|mut selected| {
+            exclude_accepted_empty_addons(&space_dir, &repo.address, &repo.path, &mut selected)?;
+            selected_mod_write_roots(&repo.path, shared_root, &selected)
+        })
+        .transpose()
+        .map_err(|message| CommandError::operation("repo.sync", message))?;
+    let runtime = tokio::runtime::Runtime::new()
+        .map_err(|e| CommandError::operation("repo.sync", format!("Runtime error: {}", e)))?;
+    let previews = runtime
+        .block_on(preview_linked_targets_in_space(
+            &repo.path,
+            shared_root,
+            &space_dir,
+            write_roots.as_deref(),
+        ))
+        .map_err(|message| CommandError::operation("repo.sync", message))?;
+    require_write_target_approvals(&previews, approvals)?;
+    Ok(previews)
+}
+
+fn require_write_target_approvals(
+    previews: &[api::LinkedTargetPreview],
+    approvals: WriteTargetApprovals,
+) -> Result<(), CommandError> {
+    let missing = previews
+        .iter()
+        .filter_map(|preview| {
+            if preview.storage_changed {
+                (!approvals.storage_change)
+                    .then(|| format!("{} (--approve-storage-change)", preview.target_path))
+            } else {
+                (!approvals.linked).then(|| {
+                    format!(
+                        "{} -> {} (--approve-linked-targets)",
+                        preview.link_path, preview.target_path
+                    )
+                })
+            }
+        })
+        .collect::<Vec<_>>();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(CommandError::validation(
+        "repo.sync",
+        format!(
+            "Review these update destinations. Rerun with the approval flags shown below.\n{}",
+            missing.join("\n")
+        ),
+    ))
+}
+
+#[cfg(test)]
+mod write_target_approval_tests {
+    use super::*;
+
+    #[test]
+    fn linked_and_changed_storage_targets_require_their_own_approval() {
+        let link = api::LinkedTargetPreview {
+            link_path: "R:/Mods/RepoAlpha/@mod_01".into(),
+            target_path: "R:/Mods/Shared/@mod_01".into(),
+            affected_repositories: Vec::new(),
+            storage_identity: None,
+            storage_changed: false,
+        };
+        let storage = api::LinkedTargetPreview {
+            link_path: "R:/Mods/RepoAlpha".into(),
+            target_path: "R:/Mods/RepoAlpha".into(),
+            storage_changed: true,
+            ..link.clone()
+        };
+        let previews = [link, storage];
+        for (approvals, expected, absent) in [
+            (
+                WriteTargetApprovals {
+                    linked: true,
+                    storage_change: false,
+                },
+                "--approve-storage-change",
+                "--approve-linked-targets",
+            ),
+            (
+                WriteTargetApprovals {
+                    linked: false,
+                    storage_change: true,
+                },
+                "--approve-linked-targets",
+                "--approve-storage-change",
+            ),
+        ] {
+            let error = require_write_target_approvals(&previews, approvals).unwrap_err();
+            assert!(error.message.contains(expected));
+            assert!(!error.message.contains(absent));
+        }
+        assert!(
+            require_write_target_approvals(
+                &previews,
+                WriteTargetApprovals {
+                    linked: true,
+                    storage_change: true
+                },
+            )
+            .is_ok()
+        );
+    }
 }

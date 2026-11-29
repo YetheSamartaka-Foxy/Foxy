@@ -1103,9 +1103,9 @@ mod tests {
         .unwrap();
         assert!(!preflight().await);
 
-        context.record_remote_addon_empty("@m\u{00f6}d_02", true);
+        context.record_remote_addon_empty("@M\u{00d6}d_02", true);
         assert!(preflight().await);
-        context.record_remote_addon_empty("@m\u{00f6}d_02", false);
+        context.record_remote_addon_empty("@M\u{00d6}d_02", false);
 
         for sql in [
             "INSERT INTO files (id, name, remote_path, local_path, remote_checksum, length) VALUES (2, 'b.bin', 'rb', 'R:/Mods/RepoAlpha/@mod_02/b.bin', 'F', 4)",

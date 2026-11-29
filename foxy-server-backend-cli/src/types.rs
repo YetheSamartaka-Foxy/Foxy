@@ -300,6 +300,8 @@ pub struct RepoBasicAuthentication {
 
 #[derive(Debug, Serialize)]
 pub struct RepoJson {
+    #[serde(rename = "generatedBy")]
+    pub generated_by: GeneratedBy,
     #[serde(rename = "repoName")]
     pub repo_name: String,
     /// Written for every game except Arma 3, whose manifests predate the key.
@@ -422,6 +424,8 @@ pub struct FoxyAddonPart {
 
 #[derive(Debug, Serialize)]
 pub struct FoxyAddonsJson {
+    #[serde(rename = "generatedBy")]
+    pub generated_by: GeneratedBy,
     pub version: String,
     #[serde(rename = "hashAlgorithm")]
     pub hash_algorithm: String,
@@ -430,6 +434,21 @@ pub struct FoxyAddonsJson {
     pub required_mods: Vec<ModEntry>,
     #[serde(rename = "optionalMods")]
     pub optional_mods: Vec<ModEntry>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GeneratedBy {
+    pub version: String,
+    pub commit: String,
+}
+
+impl GeneratedBy {
+    pub fn current() -> Self {
+        Self {
+            version: crate::build_info::VERSION.to_string(),
+            commit: crate::build_info::GIT_HASH.to_string(),
+        }
+    }
 }
 
 /// A resolved mod reference after wildcard expansion.
@@ -466,6 +485,36 @@ fn is_false(value: &bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generator_provenance_uses_camel_case_only_on_repository_manifests() {
+        let provenance = serde_json::to_value(GeneratedBy::current()).unwrap();
+        assert!(provenance.get("version").is_some());
+        assert!(provenance.get("commit").is_some());
+        let repo_addons = FoxyAddonsJson {
+            generated_by: GeneratedBy::current(),
+            version: "FoxyModeV1".into(),
+            hash_algorithm: "BLAKE3".into(),
+            checksum: "sum".into(),
+            required_mods: Vec::new(),
+            optional_mods: Vec::new(),
+        };
+        assert!(
+            serde_json::to_value(repo_addons)
+                .unwrap()
+                .get("generatedBy")
+                .is_some()
+        );
+        let addon = FoxyAddonJson {
+            name: "Mod".into(),
+            version: "FoxyModeV1".into(),
+            checksum: "sum".into(),
+            hash_algorithm: "BLAKE3".into(),
+            files: Vec::new(),
+        };
+        let addon = serde_json::to_value(addon).unwrap();
+        assert!(addon.get("generatedBy").is_none());
+    }
 
     // ── Checksums accessors ─────────────────────────────────────────────
 
@@ -676,6 +725,7 @@ mod tests {
     #[test]
     fn repo_json_skips_none_foxy_mode() {
         let repo = RepoJson {
+            generated_by: GeneratedBy::current(),
             repo_name: "Test".to_string(),
             game: None,
             chunking: Chunking::Fixed,
@@ -703,6 +753,7 @@ mod tests {
     #[test]
     fn repo_json_includes_dlc_content_when_present() {
         let repo = RepoJson {
+            generated_by: GeneratedBy::current(),
             repo_name: "Test".to_string(),
             game: None,
             chunking: Chunking::Fixed,
@@ -733,6 +784,7 @@ mod tests {
     #[test]
     fn repo_json_includes_foxy_mode_when_present() {
         let repo = RepoJson {
+            generated_by: GeneratedBy::current(),
             repo_name: "Test".to_string(),
             game: None,
             chunking: Chunking::Fixed,
@@ -779,6 +831,7 @@ mod tests {
     #[test]
     fn repo_json_writes_game_only_when_set() {
         let mut repo = RepoJson {
+            generated_by: GeneratedBy::current(),
             repo_name: "Test".to_string(),
             game: None,
             chunking: Chunking::Fixed,

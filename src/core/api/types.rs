@@ -151,9 +151,23 @@ pub enum ProgressEvent {
     SharedVersionWarning {
         repositories: Vec<String>,
     },
+    /// Something the update resolved on its own that the user should know about.
+    UpdateNotice(UpdateNotice),
     Finished,
     Failed(String),
     Cancelled,
+}
+
+/// Outcomes a finished update reports without stopping the user.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UpdateNotice {
+    /// Files an interrupted update could not settle were downloaded again.
+    InterruptedUpdateRedownloaded {
+        files: usize,
+    },
+    StaleSharedMetadata {
+        repositories: Vec<String>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,6 +185,7 @@ pub struct RepositorySyncOptions {
     /// Build and persist the final download queue, but stop before backup or transfer.
     pub prepare_download_plan: bool,
     pub repository_space_shared_path: Option<String>,
+    pub repository_space_source: Option<String>,
     pub repository_space_members: Vec<(String, String)>,
     pub auto_backup_directory: Option<String>,
     pub backup_local_drift: bool,

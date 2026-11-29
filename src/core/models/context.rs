@@ -1,5 +1,6 @@
 use crate::core::db::{DbHandle, FoxyDb};
 use crate::core::models::recheck_level::RecheckLevel;
+use crate::core::models::repository::FoxyRepository;
 use reqwest::Client;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -41,6 +42,7 @@ pub(crate) struct FoxyContext {
     pub(crate) force_full_downloads: bool,
     pub(crate) target_local_path: Option<String>,
     pub(crate) repository_space_shared_path: Option<String>,
+    pub(crate) repository_space_source: Option<String>,
     /// Opaque id of the user action this context serves (a sync pipeline, a
     /// quick-scan sweep), stamped as `op_id` on every SOL line the action
     /// emits so a saved benchmark can keep only the records it owns.
@@ -87,6 +89,8 @@ pub(crate) struct FoxyContext {
     pending_patch_clear_ids: Arc<Mutex<Vec<i64>>>,
     remote_addon_empty_states: Arc<Mutex<HashMap<String, bool>>>,
     staged_manifest_responses: Arc<Mutex<HashMap<String, StagedManifestResponse>>>,
+    publication_provenance: Arc<Mutex<HashMap<u64, String>>>,
+    repository_space_stamp_cache: Arc<Mutex<HashMap<String, Option<String>>>>,
     /// Content fingerprints the hash pass computed while each file was still
     /// in the page cache, keyed by file id, for the content-hash refresh that
     /// follows in the same operation to consume instead of re-sampling the
@@ -129,6 +133,7 @@ impl FoxyContext {
             force_full_downloads: false,
             target_local_path: None,
             repository_space_shared_path: None,
+            repository_space_source: None,
             operation_id: None,
             transient_metadata_failure: Arc::new(AtomicBool::new(false)),
             fresh_subfiles_load: Arc::new(AtomicBool::new(false)),
@@ -144,6 +149,8 @@ impl FoxyContext {
             pending_patch_clear_ids: Arc::new(Mutex::new(Vec::new())),
             remote_addon_empty_states: Arc::new(Mutex::new(HashMap::new())),
             staged_manifest_responses: Arc::new(Mutex::new(HashMap::new())),
+            publication_provenance: Arc::new(Mutex::new(HashMap::new())),
+            repository_space_stamp_cache: Arc::new(Mutex::new(HashMap::new())),
             fresh_file_content_hashes: Arc::new(Mutex::new(HashMap::new())),
             verified_hash_record: None,
             manifest_cache: None,
@@ -403,6 +410,42 @@ impl FoxyContext {
         }
     }
 
+    pub(crate) fn set_publication_provenance(
+        &self,
+        repository: &FoxyRepository,
+        value: Option<String>,
+    ) {
+        if let Ok(mut provenance) = self.publication_provenance.lock() {
+            if let Some(value) = value {
+                provenance.insert(repository.id, value);
+            } else {
+                provenance.remove(&repository.id);
+            }
+        }
+    }
+
+    pub(crate) fn publication_provenance(&self, repository: &FoxyRepository) -> Option<String> {
+        self.publication_provenance
+            .lock()
+            .ok()?
+            .get(&repository.id)
+            .cloned()
+    }
+
+    pub(crate) fn cached_repository_space_stamp(&self, key: &str) -> Option<Option<String>> {
+        self.repository_space_stamp_cache
+            .lock()
+            .ok()?
+            .get(key)
+            .cloned()
+    }
+
+    pub(crate) fn cache_repository_space_stamp(&self, key: String, stamp: Option<String>) {
+        if let Ok(mut cache) = self.repository_space_stamp_cache.lock() {
+            cache.insert(key, stamp);
+        }
+    }
+
     pub(crate) fn empty_remote_addon_names(&self) -> HashSet<String> {
         self.remote_addon_empty_states
             .lock()
@@ -464,6 +507,11 @@ impl FoxyContext {
         self
     }
 
+    pub(crate) fn with_repository_space_source(mut self, source: Option<String>) -> Self {
+        self.repository_space_source = source;
+        self
+    }
+
     pub(crate) fn with_verified_hash_record(
         mut self,
         record: crate::core::tasks::calculate_hashes::VerifiedHashRecordUse,
@@ -507,6 +555,8 @@ impl FoxyContext {
         self.hash_evidence.set_retry_database(self.db());
         self.remote_addon_empty_states = Arc::new(Mutex::new(HashMap::new()));
         self.staged_manifest_responses = Arc::new(Mutex::new(HashMap::new()));
+        self.publication_provenance = Arc::new(Mutex::new(HashMap::new()));
+        self.repository_space_stamp_cache = Arc::new(Mutex::new(HashMap::new()));
         self.hash_cancel_rx = None;
         self.operation_id = Some(operation_id.into());
         self

@@ -82,6 +82,56 @@ foxy-testkit run --case .\testkit\examples\state-extra-files-no-update.example.j
 foxy-testkit run --case .\testkit\examples\state-unreadable-integrity-recovery.example.json --no-build
 ```
 
+The update-liveness examples replay the update flows real users reported as
+not offered, not finishing, blocked, or needing a second click after 1.2.1
+(`conventions/SYNC_ALGO_CONVENTION.md`, Regression Guardrail 11): files that
+grow on the server, Foxy's own leftovers from an interrupted install, an update
+that removes files interrupted by cancel, close and kill, a damaged install
+under a large republish, a newly enabled optional addon (CLI), and a first
+Download or bootstrap Refresh over shorter files whose local hashes were lost
+(missing part rows, then a database rebuild), an interrupted update whose
+revert cannot finish, leftover rollback backups, a dropped file another program
+holds open, and stale partial files after a same-size republish. Successful
+updates assert `failed_pipelines`, `incomplete_pipelines` and `failed_syncs` are 0.
+U11 deliberately serves wrong bytes at the published length, requires rollback
+and retained pending work, then verifies recovery with a coherent publication.
+Run the cases sequentially after
+any change to hashing, quick scan readiness, layout preflight, rollback
+recovery, download cleanup, or download queue construction:
+
+```powershell
+foxy-testkit run --case .\testkit\examples\state-u01-grown-files-one-click.example.json --no-build
+foxy-testkit run --case .\testkit\examples\state-u02-interrupted-install-leftovers.example.json --no-build
+foxy-testkit run --case .\testkit\examples\state-u03-removal-rollback-recovery.example.json --no-build
+foxy-testkit run --case .\testkit\examples\state-u04-grown-and-missing-files.example.json --no-build
+foxy-testkit run --case .\testkit\examples\state-u05-enable-optional-addon.example.json --no-build
+foxy-testkit run --case .\testkit\examples\state-u06-first-click-after-incomplete-metadata.example.json --no-build
+foxy-testkit run --case .\testkit\examples\state-u07-unrestorable-recovery-one-click.example.json --no-build
+foxy-testkit run --case .\testkit\examples\state-u08-leftover-backups.example.json --no-build
+foxy-testkit run --case .\testkit\examples\state-u09-removal-held-open.example.json --no-build
+foxy-testkit run --case .\testkit\examples\state-u10-stale-download-part.example.json --no-build
+foxy-testkit run --case .\testkit\examples\state-u11-verification-retry.example.json --no-build
+foxy-testkit run --case .\testkit\examples\state-u12-single-stream-repair.example.json --no-build
+```
+
+U02, U03, U06 and U07 fail on 1.2.3 (`1e42aa8`) and pass once the fixes are
+in; U07 reproduces the `failed-prior-recovery` chain. U05 fails there too,
+because that build rejected `addon set --enabled false`. On 1.2.3, U08 shows the
+backup that may be the last copy of a file deleted, and U09 shows one
+undeletable file stopping every other removal.
+U10 also fails on 1.2.3. Its first Download ends in checksum mismatch and leaves
+the addon pending.
+U10 exercises sequential transfers. The Foxy loopback test
+`ranged_download_replaces_an_older_short_part_with_legacy_metadata` sets up a
+shorter staged file with legacy metadata and checks that the ranged downloader
+fetches the full current publication.
+U12 serves incorrect bytes for ranged GETs and cuts the first two whole-file
+responses short. A single Download must finish with zero pending addons and
+the independent oracle must verify the installed file.
+U01 and U04 guard the same flows without depending on that bug's exact shape.
+To repeat that check, build the old commit in a worktree under `.local/` and
+pass its executable with `--foxy-binary`.
+
 These are correctness cases, not performance baselines. Their file-state
 assertions compare deterministic per-file BLAKE3 digests stored in the isolated
 run directory. The shared-path driver intent is accepted only when
@@ -192,6 +242,10 @@ first, so a normal run exercises Foxy's real shutdown path, but no orphan can
 outlive the runner even if the runner itself is killed.
 
 ## Measuring startup
+
+GUI runs open at the normal saved Foxy position by default. To use a separate
+position for this checkout, put a saved `window_state.json` in `.local/testkit/`.
+An explicit window state supplied by the case takes precedence.
 
 A case whose operation is `startup` restarts the app and reads the app's own
 `SOL op=startup` timeline (`conventions/SPEED_OF_LIGHT.md` O8). Pair it with

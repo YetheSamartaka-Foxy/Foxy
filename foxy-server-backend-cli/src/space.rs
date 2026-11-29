@@ -488,6 +488,8 @@ fn symlink_hint() -> &'static str {
 
 #[derive(Serialize)]
 struct RepositorySpaceJson<'a> {
+    #[serde(rename = "generatedBy")]
+    generated_by: crate::types::GeneratedBy,
     name: &'a str,
     image: &'a str,
     #[serde(rename = "imageChecksum")]
@@ -538,7 +540,7 @@ fn write_space_manifest(
     space: &LoadedSpace,
     output_dir: &Path,
     app_update_url: Option<&str>,
-) -> Result<PathBuf> {
+) -> Result<(PathBuf, String)> {
     let image_checksum =
         srf::copy_and_hash_image(&space.config.repo_image_path, &space.config_dir, output_dir)?;
     let icon_checksum =
@@ -556,12 +558,13 @@ fn write_space_manifest(
         .collect();
     let space_checksum = space_manifest_checksum(name, &image_checksum, &icon_checksum, &entries);
     let manifest = RepositorySpaceJson {
+        generated_by: crate::types::GeneratedBy::current(),
         name,
         image: &space.config.repo_image_path,
         image_checksum,
         icon: &space.config.icon_image_path,
         icon_checksum,
-        space_checksum,
+        space_checksum: space_checksum.clone(),
         app_update_url,
         entries,
     };
@@ -570,7 +573,7 @@ fn write_space_manifest(
         .with_context(|| format!("Failed to serialize {SPACE_MANIFEST}"))?;
     let path = output_dir.join(SPACE_MANIFEST);
     std::fs::write(&path, json).with_context(|| format!("Failed to write {}", path.display()))?;
-    Ok(path)
+    Ok((path, space_checksum))
 }
 
 // ---------------------------------------------------------------------------
@@ -849,11 +852,18 @@ pub struct CreateSpaceOptions<'a> {
     pub per_repo_keys: bool,
 }
 
+#[derive(Default)]
+pub struct CreateSpaceResult {
+    pub pending_updates: Vec<mod_line_files::PendingUpdate>,
+    pub repository_checksums: Vec<crate::artifacts::PublishedChecksums>,
+    pub space_checksum: String,
+}
+
 pub fn cmd_create_space(
     config_path: &Path,
     output_dir: &Path,
     options: CreateSpaceOptions<'_>,
-) -> Result<Vec<mod_line_files::PendingUpdate>> {
+) -> Result<CreateSpaceResult> {
     let CreateSpaceOptions {
         layout,
         pool_dir,
@@ -1050,7 +1060,7 @@ pub fn cmd_create_space(
             plan.add("update-mod-line", path, 0);
         }
         plan.show();
-        return Ok(Vec::new());
+        return Ok(CreateSpaceResult::default());
     }
 
     crate::configure_thread_pool(threads)?;
@@ -1124,23 +1134,31 @@ pub fn cmd_create_space(
 
     println!("Writing repository manifests...");
     let mut checksums = Vec::with_capacity(space.repos.len());
+    let mut history_checksums = Vec::with_capacity(space.repos.len());
     for (r, repo) in space.repos.iter().enumerate() {
         let dir = ctx.repo_dir(r);
         let repo_app_update_url = app_update_url
             .or(repo.config.app_update_url.as_deref())
             .or(space_app_update_url);
-        let checksum = artifacts::write_repo_manifests(
+        let published_checksums = artifacts::write_repo_manifests(
             &repo.config,
             &built.repo_mods[r],
             &dir,
             mode,
             repo_app_update_url,
         )?;
-        checksums.push(checksum);
+        checksums.push(
+            published_checksums
+                .compatibility_checksum
+                .as_deref()
+                .unwrap_or(&published_checksums.checksum)
+                .to_string(),
+        );
+        history_checksums.push(published_checksums);
     }
 
     println!("Writing {}...", SPACE_MANIFEST);
-    let manifest_path = write_space_manifest(
+    let (manifest_path, space_checksum) = write_space_manifest(
         manifest_space.as_ref().unwrap_or(&space),
         output_dir,
         space_app_update_url,
@@ -1356,11 +1374,15 @@ pub fn cmd_create_space(
         "perRepoKeyConflicts": repo_key_reports.iter().map(|(dest, report)| serde_json::json!({"path": dest, "names": report.conflicts})).collect::<Vec<_>>(),
     }));
 
-    Ok(launch_files
-        .into_iter()
-        .zip(launch_params)
-        .map(|(files, params)| mod_line_files::PendingUpdate { files, params })
-        .collect())
+    Ok(CreateSpaceResult {
+        pending_updates: launch_files
+            .into_iter()
+            .zip(launch_params)
+            .map(|(files, params)| mod_line_files::PendingUpdate { files, params })
+            .collect(),
+        repository_checksums: history_checksums,
+        space_checksum,
+    })
 }
 
 fn mb(bytes: u64) -> f64 {
@@ -1608,6 +1630,7 @@ mod tests {
             required: true,
         }];
         let manifest = RepositorySpaceJson {
+            generated_by: crate::types::GeneratedBy::current(),
             name: "Space",
             image: "",
             image_checksum: String::new(),
@@ -1618,6 +1641,7 @@ mod tests {
             entries,
         };
         let json = serde_json::to_value(&manifest).unwrap();
+        assert!(json.get("generatedBy").is_some());
         assert_eq!(json["entries"][0]["Name"], "Modern");
         assert_eq!(
             json["entries"][0]["Address"],

@@ -19,6 +19,9 @@ pub(crate) struct DownloadTargetFile {
     pub(crate) download_local_path: Arc<str>,
     /// File size
     pub(crate) size: usize,
+    /// Remote checksum of the file this target downloads; binds a resumable
+    /// part to the copy it was started for. Empty when unknown.
+    pub(crate) remote_checksum: Arc<str>,
     /// Expected bytes transferred over network (can be lower than `size` for delta patching)
     pub(crate) expected_download_bytes: usize,
     /// Total downloaded bytes
@@ -36,6 +39,7 @@ impl DownloadTargetFile {
             download_remote_url: Arc::from(row.get_string("download_remote_url")?),
             download_local_path: Arc::from(row.get_string("download_local_path")?),
             size,
+            remote_checksum: Arc::from(""),
             expected_download_bytes: size,
             download_total: Arc::new(AtomicUsize::new(row.get_i64("download_total")? as usize)),
             download_cycle: Arc::new(AtomicUsize::new(row.get_i64("download_cycle")? as usize)),
@@ -299,8 +303,10 @@ pub(crate) async fn fetch_all_download_targets_with_mod_and_name(
             r#"SELECT dt.file_id, dt.download_remote_url, dt.download_local_path,
                       dt.size, dt.download_total, dt.download_cycle,
                       COALESCE(af.addon_id, -1) as mod_id,
-                      COALESCE(a.name, 'Unknown') as mod_name
+                      COALESCE(a.name, 'Unknown') as mod_name,
+                      COALESCE(f.remote_checksum, '') as remote_checksum
                FROM download_target_file dt
+               LEFT JOIN files f ON f.id = dt.file_id
                LEFT JOIN addon_files af ON af.file_id = dt.file_id
                LEFT JOIN addons a ON a.id = af.addon_id
                ORDER BY dt.size DESC"#,
@@ -320,6 +326,7 @@ pub(crate) async fn fetch_all_download_targets_with_mod_and_name(
         let mod_name = row
             .get_string("mod_name")
             .unwrap_or_else(|_| "Unknown".into());
+        let remote_checksum = row.get_string("remote_checksum").unwrap_or_default();
 
         result.push(DownloadTargetWithModName {
             download: DownloadTargetFile {
@@ -327,6 +334,7 @@ pub(crate) async fn fetch_all_download_targets_with_mod_and_name(
                 download_remote_url: Arc::from(download_remote_url),
                 download_local_path: Arc::from(download_local_path),
                 size: size as usize,
+                remote_checksum: Arc::from(remote_checksum),
                 expected_download_bytes: size as usize,
                 download_total: Arc::new(AtomicUsize::new(download_total as usize)),
                 download_cycle: Arc::new(AtomicUsize::new(download_cycle as usize)),

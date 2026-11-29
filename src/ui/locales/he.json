@@ -1,4 +1,8 @@
 {
+    "Ticked addons stay loaded for this editor launch.": "התוספים המסומנים יישארו טעונים בהפעלה הזו של העורך.",
+    "Could not refresh {repositories}. Foxy is checking shared files against their last known versions.": "לא ניתן לרענן את {repositories}. Foxy בודק את הקבצים המשותפים מול הגרסאות האחרונות הידועות שלהם.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept.": "Foxy הוריד שוב {count} קבצים במהלך שחזור עדכון שנקטע. כל גיבויי השחזור שנותרו נשמרו.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept..one": "Foxy הוריד שוב {count} קובץ במהלך שחזור עדכון שנקטע. כל גיבויי השחזור שנותרו נשמרו.",
     "Create folder": "צור תיקייה",
     "New folder": "תיקייה חדשה",
     "Edit folder": "ערוך תיקייה",

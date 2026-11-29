@@ -409,6 +409,12 @@ impl Foxy {
                                 != crate::core::utils::content_hash::normalize_path(&repo.path)
                     })
             });
+            let repository_space_source = repo.repository_space_id.as_deref().and_then(|id| {
+                self.repository_spaces
+                    .iter()
+                    .find(|space| space.id == id)
+                    .and_then(crate::ui::types::RepositorySpace::manifest_source)
+            });
             self.begin_benchmark_capture(benchmark_arm, repo_idx);
             self.backend_worker = Some(api::spawn_repository_sync(
                 repo.address.clone(),
@@ -428,6 +434,7 @@ impl Foxy {
                     interactive_hash_checks: self.scheduler_active_run.is_none()
                         && !self.dispatching_background_sync,
                     repository_space_shared_path,
+                    repository_space_source,
                     repository_space_members: repo
                         .repository_space_id
                         .as_ref()

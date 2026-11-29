@@ -771,6 +771,10 @@ impl ContextRun<'_> {
                 self.seed_startup_state(operation)?;
                 Ok(true)
             }
+            "seed-interrupted-update" => {
+                self.seed_interrupted_update(operation)?;
+                Ok(true)
+            }
             "origin-switch" => {
                 let root = operation["root"]
                     .as_str()
@@ -1174,6 +1178,49 @@ impl ContextRun<'_> {
     /// counters cost a handle open per tick, and a footprint regression that
     /// only shows up under a download is exactly the one no dedicated case
     /// would have caught.
+    fn seed_interrupted_update(&self, operation: &Value) -> Result<()> {
+        if let Some(gui) = self.gui.borrow_mut().as_mut() {
+            launch::stop_gui(gui, self.exe, self.config, self.env);
+        }
+        memory::set(self.pid, None);
+        drop(self.gui.borrow_mut().take());
+        let address = self.case["repository"]["address"]
+            .as_str()
+            .context("seed-interrupted-update requires the case repository address")?;
+        let mut files = Vec::new();
+        for file in operation["files"]
+            .as_array()
+            .context("seed-interrupted-update requires files")?
+        {
+            let path = file["path"]
+                .as_str()
+                .context("seed-interrupted-update files require a path")?;
+            files.push((
+                ensure_run_path(self.run, &PathBuf::from(path))?,
+                crate::seed_recovery::SeedFileState::parse(
+                    file["state"]
+                        .as_str()
+                        .context("seed-interrupted-update files require a state")?,
+                )?,
+            ));
+        }
+        let restore_requested = operation["restore_requested"].as_bool().unwrap_or(false);
+        let torn_header = operation["header"].as_str() == Some("torn");
+        crate::seed_recovery::apply(&crate::seed_recovery::SeedRequest {
+            config: self.config,
+            repository_url: &crate::seed_state::canonical_repository_url(address),
+            repository_path: &self.repository_path()?,
+            files: &files,
+            restore_requested,
+            torn_header,
+        })?;
+        eprintln!(
+            "seed-interrupted-update: files={} restore_requested={restore_requested} torn_header={torn_header}",
+            files.len()
+        );
+        Ok(())
+    }
+
     fn seed_startup_state(&self, operation: &Value) -> Result<()> {
         if let Some(gui) = self.gui.borrow_mut().as_mut() {
             launch::stop_gui(gui, self.exe, self.config, self.env);
@@ -2300,14 +2347,12 @@ pub fn execute(root: &Path, options: &RunOptions) -> Result<Value> {
     }
     fixture::install(&resolved, &config, &run)?;
     fixture::install_config_files(&resolved, &config)?;
-    if harness == "gui"
-        && !config.join("window_state.json").exists()
-        && let Some(appdata) = std::env::var_os("APPDATA")
-    {
-        let saved = PathBuf::from(appdata).join("Foxy/window_state.json");
-        if saved.is_file() {
-            fs::copy(saved, config.join("window_state.json"))?;
-        }
+    if harness == "gui" {
+        fixture::seed_window_state(
+            root,
+            &config,
+            std::env::var_os("APPDATA").as_deref().map(Path::new),
+        )?;
     }
     let operations = resolved["operations"]
         .as_array()
@@ -2569,20 +2614,20 @@ pub fn execute(root: &Path, options: &RunOptions) -> Result<Value> {
                 {
                     flags.push("runaway-bytes");
                 }
-                // A cancellation lane leaves the payload incomplete by design;
-                // its correctness gate is the resume that follows.
                 let expected_outcome = operation["expect_outcome"].as_str();
                 let observed_outcome = breakdown["run_metrics"]["pipeline_outcome"].as_str();
                 if !outcome_matches(expected_outcome, observed_outcome) {
                     flags.push("outcome-mismatch");
                 }
-                let cancelled_on_purpose = expected_outcome == Some("cancelled");
+                let incomplete_on_purpose = expected_outcome.is_some_and(|outcome| {
+                    outcome == "cancelled" || outcome.starts_with("failed-")
+                });
                 if let Some(expected) = g["expected_files"].as_i64()
                     && matches!(
                         name,
                         "download" | "download-full-files" | "force-redownload"
                     )
-                    && !cancelled_on_purpose
+                    && !incomplete_on_purpose
                     && operation["pause_after_s"].as_f64().is_none()
                     && operation["kill_after_promoted_file"].as_bool() != Some(true)
                     && operation["kill_after_s"].as_f64().is_none()
@@ -2596,7 +2641,7 @@ pub fn execute(root: &Path, options: &RunOptions) -> Result<Value> {
                 let oracle_outcome = if matches!(
                     name,
                     "download" | "download-full-files" | "force-redownload"
-                ) && !cancelled_on_purpose
+                ) && !incomplete_on_purpose
                     && operation["pause_after_s"].as_f64().is_none()
                     && operation["kill_after_promoted_file"].as_bool() != Some(true)
                     && operation["kill_after_s"].as_f64().is_none()

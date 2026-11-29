@@ -1,4 +1,8 @@
 {
+    "Ticked addons stay loaded for this editor launch.": "İşaretlenen eklentiler bu düzenleyici başlatması boyunca yüklü kalır.",
+    "Could not refresh {repositories}. Foxy is checking shared files against their last known versions.": "{repositories} yenilenemedi. Foxy, paylaşılan dosyaları bilinen son sürümleriyle karşılaştırıyor.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept.": "Kesintiye uğrayan güncelleme kurtarılırken Foxy {count} dosyayı yeniden indirdi. Kalan kurtarma yedekleri korundu.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept..one": "Kesintiye uğrayan güncelleme kurtarılırken Foxy {count} dosyayı yeniden indirdi. Kalan kurtarma yedekleri korundu.",
     "Create folder": "Klasör oluştur",
     "New folder": "Yeni klasör",
     "Edit folder": "Klasörü düzenle",

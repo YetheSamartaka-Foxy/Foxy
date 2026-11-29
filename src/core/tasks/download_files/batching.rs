@@ -24,7 +24,7 @@ use super::transfer::{
     TransferStats, cancellation_requested, download_cancelled_error, download_file_ranges,
     is_download_cancelled_error, wait_for_download_resume,
 };
-use super::{LARGE_FILE_THRESHOLD, MAX_FILE_RETRIES};
+use super::{LARGE_FILE_THRESHOLD, MAX_FILE_RETRIES, RangeRequests};
 
 /// Files at or below this size are classified as "tiny" and skip patch plan
 /// checks and per-file progress DB writes, reducing overhead for the many
@@ -137,7 +137,7 @@ async fn download_single_file(
     mut download_pause_rx: watch::Receiver<bool>,
     cancel_rx: watch::Receiver<bool>,
     rollback_session: Option<SharedRollbackSession>,
-    supports_range: bool,
+    range_requests: RangeRequests,
     metrics: Arc<DownloadMetrics>,
     has_patch_plan: bool,
     scheduler: Arc<DownloadSchedulerState>,
@@ -239,7 +239,7 @@ async fn download_single_file(
                         download_pause_rx,
                         cancel_rx.clone(),
                         rollback_session,
-                        supports_range,
+                        range_requests,
                         metrics.clone(),
                         scheduler.clone(),
                     )
@@ -262,7 +262,7 @@ async fn download_single_file(
                         download_pause_rx,
                         cancel_rx.clone(),
                         rollback_session,
-                        supports_range,
+                        range_requests,
                         metrics.clone(),
                         scheduler.clone(),
                     )
@@ -280,7 +280,7 @@ async fn download_single_file(
                 download_pause_rx,
                 cancel_rx.clone(),
                 rollback_session,
-                supports_range,
+                range_requests,
                 metrics.clone(),
                 scheduler.clone(),
             )
@@ -460,7 +460,7 @@ pub(super) async fn process_mod_batch(
     mut download_pause_rx: watch::Receiver<bool>,
     mut cancel_rx: watch::Receiver<bool>,
     rollback_session: Option<SharedRollbackSession>,
-    supports_range: bool,
+    range_requests: RangeRequests,
     metrics: Arc<DownloadMetrics>,
     scheduler_state: Arc<DownloadSchedulerState>,
     download_completion_tx: Option<mpsc::Sender<DownloadModCompletion>>,
@@ -695,7 +695,7 @@ pub(super) async fn process_mod_batch(
                          download_pause_rx: watch::Receiver<bool>,
                          cancel_rx: watch::Receiver<bool>,
                          rollback_session: Option<SharedRollbackSession>,
-                         supports_range: bool,
+                         range_requests: RangeRequests,
                          metrics: Arc<DownloadMetrics>,
                          has_patch_plan: bool,
                          scheduler: Arc<DownloadSchedulerState>,
@@ -717,7 +717,7 @@ pub(super) async fn process_mod_batch(
                     download_pause_rx,
                     cancel_rx,
                     rollback_session,
-                    supports_range,
+                    range_requests,
                     metrics,
                     has_patch_plan,
                     scheduler,
@@ -755,7 +755,7 @@ pub(super) async fn process_mod_batch(
                     download_pause_rx.clone(),
                     cancel_rx.clone(),
                     rollback_session.clone(),
-                    supports_range,
+                    range_requests,
                     metrics.clone(),
                     patchable,
                     scheduler_state.clone(),
@@ -784,7 +784,7 @@ pub(super) async fn process_mod_batch(
                     download_pause_rx.clone(),
                     cancel_rx.clone(),
                     rollback_session.clone(),
-                    supports_range,
+                    range_requests,
                     metrics.clone(),
                     patchable,
                     scheduler_state.clone(),
@@ -875,7 +875,7 @@ pub(super) async fn process_mod_batch(
                         download_pause_rx.clone(),
                         cancel_rx.clone(),
                         rollback_session.clone(),
-                        supports_range,
+                        range_requests,
                         metrics.clone(),
                         patchable,
                         scheduler_state.clone(),
@@ -904,7 +904,7 @@ pub(super) async fn process_mod_batch(
                         download_pause_rx.clone(),
                         cancel_rx.clone(),
                         rollback_session.clone(),
-                        supports_range,
+                        range_requests,
                         metrics.clone(),
                         patchable,
                         scheduler_state.clone(),

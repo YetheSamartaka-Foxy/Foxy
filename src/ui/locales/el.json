@@ -1,4 +1,8 @@
 {
+    "Ticked addons stay loaded for this editor launch.": "Τα επιλεγμένα πρόσθετα παραμένουν φορτωμένα για αυτήν την εκκίνηση του επεξεργαστή.",
+    "Could not refresh {repositories}. Foxy is checking shared files against their last known versions.": "Δεν ήταν δυνατή η ανανέωση των {repositories}. Το Foxy ελέγχει τα κοινόχρηστα αρχεία με βάση τις τελευταίες γνωστές εκδόσεις τους.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept.": "Το Foxy κατέβασε ξανά {count} αρχεία κατά την ανάκτηση μιας διακοπείσας ενημέρωσης. Τυχόν εναπομείναντα αντίγραφα ασφαλείας ανάκτησης διατηρήθηκαν.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept..one": "Το Foxy κατέβασε ξανά {count} αρχείο κατά την ανάκτηση μιας διακοπείσας ενημέρωσης. Τυχόν εναπομείναντα αντίγραφα ασφαλείας ανάκτησης διατηρήθηκαν.",
     "Create folder": "Δημιουργία φακέλου",
     "New folder": "Νέος φάκελος",
     "Edit folder": "Επεξεργασία φακέλου",

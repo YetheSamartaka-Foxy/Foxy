@@ -1,4 +1,8 @@
 {
+    "Ticked addons stay loaded for this editor launch.": "Addon yang dicentang tetap dimuat selama editor ini dijalankan.",
+    "Could not refresh {repositories}. Foxy is checking shared files against their last known versions.": "Tidak dapat menyegarkan {repositories}. Foxy sedang memeriksa file bersama berdasarkan versi terakhir yang diketahui.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept.": "Saat memulihkan pembaruan yang terputus, Foxy mengunduh ulang {count} file. Cadangan pemulihan yang tersisa tetap disimpan.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept..one": "Saat memulihkan pembaruan yang terputus, Foxy mengunduh ulang {count} file. Cadangan pemulihan yang tersisa tetap disimpan.",
     "Create folder": "Buat folder",
     "New folder": "Folder baru",
     "Edit folder": "Sunting map",

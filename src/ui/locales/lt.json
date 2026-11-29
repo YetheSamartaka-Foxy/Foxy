@@ -1,4 +1,9 @@
 {
+    "Ticked addons stay loaded for this editor launch.": "Pažymėti priedai liks įkelti šį kartą paleidus redaktorių.",
+    "Could not refresh {repositories}. Foxy is checking shared files against their last known versions.": "Nepavyko atnaujinti {repositories}. Foxy tikrina bendrinamus failus pagal paskutines žinomas jų versijas.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept.": "Atkuriant nutrūkusį naujinimą, Foxy dar kartą atsisiuntė {count} failų. Likusios atkūrimo atsarginės kopijos išsaugotos.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept..one": "Atkuriant nutrūkusį naujinimą, Foxy dar kartą atsisiuntė {count} failą. Likusios atkūrimo atsarginės kopijos išsaugotos.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept..few": "Atkuriant nutrūkusį naujinimą, Foxy dar kartą atsisiuntė {count} failus. Likusios atkūrimo atsarginės kopijos išsaugotos.",
     "Create folder": "Sukurti aplanką",
     "New folder": "Naujas aplankas",
     "Edit folder": "Redaguoti aplanką",

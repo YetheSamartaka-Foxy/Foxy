@@ -38,7 +38,7 @@ Keep this file as the compact root router. Put detailed conventions in `conventi
 - Server-side repository generator lives in `foxy-server-backend-cli/`; standalone helper tools live in `tools/`.
 - The developer-machine test kit lives in `testkit/`: three Rust workspace members (`runner/` = `foxy-testkit`, `oracle/` = `foxy-testkit-oracle`, `mutator/` = `foxy-testkit-mutate`) plus `cases/`, `ledger/`, `runs/`, and `origin/data/` (those four git-ignored; the crates, docs, and examples are tracked). The kit crates are covered by workspace clippy and `cargo test`, but the *cases* never run from `cargo test`, CI, or a hook.
 - User-facing documentation is `README.md`, `wiki/User-Guide.md` (desktop app and client CLI), `wiki/Server-Admin-Guide.md` (`foxy-server-backend-cli`, hosting, app update manifests), and the in-app Help page (`src/ui/views/help.rs`, strings in `src/ui/locales/`).
-- Shareable agent workflows live in `skills/`; Codex discovery loaders in `.agents/skills/` and Claude Code loaders in `.claude/skills/` point back there. Paired roles live in `.codex/agents/` and `.claude/agents/`.
+- Shareable agent workflows live in `skills/`. Codex discovery loaders in `.agents/skills/` and Claude Code loaders in `.claude/skills/` point back there. Role definitions live in `.codex/agents/`, `.claude/agents/` and `.cursor/agents/`. Run `cargo agent-check sync-antigravity` to generate Antigravity roles and rules in `.agents/`.
 - Runtime data defaults to `%APPDATA%\Foxy` on Windows and can be overridden with `FOXY_CONFIG_DIR` or CLI `--config-dir`. Only app-global files (`app_settings.json`, `games.json`, logs, backups, window state) live at that root; everything else is per game space under `games/<space_id>/`.
 
 ---
@@ -46,7 +46,7 @@ Keep this file as the compact root router. Put detailed conventions in `conventi
 ## Load when needed
 - Product-intent gap reviews or questionnaires: `conventions/BEHAVIOR_CONTRACTS.md`, the Q contracts in `conventions/CORE_CONVENTIONS.md`, and `conventions/HASH_CHECK_CONTRACTS.md`. Treat settled choices as requirements; target new areas and failure boundaries instead of repeating their questions.
 - Rust implementation and compiler feedback: `skills/foxy-rust-change/SKILL.md`, then the domain conventions below.
-- Agent instructions, skill discovery, subagent roles, or their structural checker: `skills/foxy-agent-maintenance/SKILL.md` and `conventions/AGENT_WORKFLOWS.md`.
+- Agent instructions, skill discovery, subagent roles, or their structural checker: `skills/foxy-agent-maintenance/SKILL.md` and `conventions/AGENT_WORKFLOWS.md`. Checking model availability or updating pins follows `skills/foxy-agent-model-check/SKILL.md`.
 - Specialized workflows are indexed by category in `skills/README.md`: diagnosis/reproduction, sync/database integrity, performance, desktop interaction, and platform/release work. Select the matching skill for its evidence and verification contract; keep the shared driver and testkit mechanics in their existing skills.
 - UI layout, app state, widgets, palette, fonts, or egui interaction: `conventions/UI_CONVENTIONS.md` and `src/ui/AGENTS.md`.
 - Agentic GUI automation, semantic UI snapshots, screenshots, FPS probes, simulated scroll/click/key input, or Codex/Claude desktop driver work: `skills/foxy-gui-driver/SKILL.md`, then `conventions/UI_CONVENTIONS.md` and `src/ui/AGENTS.md` if UI code changes are needed.
@@ -103,10 +103,10 @@ Keep this file as the compact root router. Put detailed conventions in `conventi
 
 ## Autonomous subagent workflows
 
-Use the paired roles and brief/handoff contract in `conventions/AGENT_WORKFLOWS.md` when delegating. Both clients expose `explorer` (source mapping), `worker` (owned-file implementation), `reviewer` (correctness), and `async-safety-reviewer` (task/lock/cancellation safety).
+Use the roles and brief/handoff contract in `conventions/AGENT_WORKFLOWS.md` when delegating. The roles are `explorer` (source mapping), `worker` (owned-file implementation), `reviewer` (correctness), and `async-safety-reviewer` (task/lock/cancellation safety).
 
 - Delegate independent bounded work when parallel investigation or separate context materially helps. Keep small, sequential, and overlapping work in the main agent; do not spawn just to fill a quota.
-- Give each child a self-contained brief with scope, relevant nested instructions/conventions, invariants, expected evidence, and a stopping condition. In Codex prefer `fork_turns: "none"`; in Claude Code use the role as `subagent_type`. Inherit session models and permissions unless the user requests otherwise.
+- Give each child a self-contained brief with scope, relevant nested instructions/conventions, invariants, expected evidence, and a stopping condition. Prefer `fork_turns: "none"` in Codex. Use `subagent_type` in Claude Code and Cursor. Launch Antigravity roles with `cargo agent-check role <name> <brief>` to use each role's Gemini model. Use the launch and permission contracts in `conventions/AGENT_WORKFLOWS.md`.
 - Assign writes only across disjoint files and preserve user changes. Keep schema/DB changes, dependencies/lockfiles, shared module wiring, broad formatting, and runtime state in the main agent. Reuse agents for related follow-ups; avoid nested delegation by default.
 - The main agent owns integration, primary-source verification of consequential findings, final checks once after integration, and the answer. Wait for required results. Say when a conclusion relies on unverified subagent findings.
 - Follow the client's actual availability and session limits. If delegation is unavailable, complete the work single-agent and note the limitation only when relevant.

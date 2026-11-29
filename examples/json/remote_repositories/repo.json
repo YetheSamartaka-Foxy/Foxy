@@ -1,5 +1,9 @@
 {
   "repoName": "Example Main Repository",
+  "generatedBy": {
+    "version": "1.2.4",
+    "commit": "a1b2c3d"
+  },
   "checksum": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
   "foxyMode": "FoxyModeV1",
   "requiredMods": [

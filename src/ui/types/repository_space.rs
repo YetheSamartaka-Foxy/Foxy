@@ -268,6 +268,15 @@ pub struct RepositorySpace {
     pub entries: Vec<RepositorySpaceEntry>,
 }
 
+impl RepositorySpace {
+    pub(crate) fn manifest_source(&self) -> Option<String> {
+        [self.source_address.trim(), self.source_base_url.trim()]
+            .into_iter()
+            .find(|source| !source.is_empty())
+            .map(str::to_owned)
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Clone, Serialize, Deserialize)]
 pub struct RepositoryVisualFolder {
     pub id: String,

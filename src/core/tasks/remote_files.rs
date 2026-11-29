@@ -715,6 +715,20 @@ pub(crate) async fn fetch_mod_file_manifest(
         }
     };
 
+    let provenance = context
+        .publication_provenance(&repository_parent)
+        .unwrap_or_else(|| "unavailable".to_owned());
+    let checksum =
+        crate::core::tasks::remote_repository::safe_checksum_label(&mod_parent.remote_checksum)
+            .unwrap_or_else(|| "unavailable".to_owned());
+    log::info!(
+        "Addon manifest fetched: addon_id={} source={} addon_checksum={} op_id={}",
+        mod_parent.id,
+        provenance,
+        checksum,
+        context.operation_id().unwrap_or("none")
+    );
+
     context.record_remote_addon_empty(&mod_parent.name, manifest.files.is_empty());
     let file_keys: Vec<StagedFileKey> = manifest
         .files

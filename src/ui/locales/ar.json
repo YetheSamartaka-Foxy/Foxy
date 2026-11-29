@@ -1,4 +1,9 @@
 {
+    "Ticked addons stay loaded for this editor launch.": "تبقى الإضافات المحددة محمّلة عند فتح هذا المحرر.",
+    "Could not refresh {repositories}. Foxy is checking shared files against their last known versions.": "تعذّر تحديث {repositories}. يتحقق Foxy من الملفات المشتركة مقارنةً بآخر إصدارات معروفة.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept.": "أعاد Foxy تنزيل {count} ملفات أثناء استعادة تحديث متوقف. تم الاحتفاظ بأي نسخ احتياطية متبقية للاستعادة.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept..one": "أعاد Foxy تنزيل {count} ملف أثناء استعادة تحديث متوقف. تم الاحتفاظ بأي نسخ احتياطية متبقية للاستعادة.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept..few": "أعاد Foxy تنزيل {count} ملفات أثناء استعادة تحديث متوقف. تم الاحتفاظ بأي نسخ احتياطية متبقية للاستعادة.",
     "Create folder": "إنشاء مجلد",
     "New folder": "مجلد جديد",
     "Edit folder": "تحرير المجلد",

@@ -273,8 +273,18 @@ pub fn validate(case: &Value) -> Result<()> {
                             | ["profile", "add", "--repo-name", _, "--profile", _]
                             | ["profile", "select", "--repo-name", _, "--profile", _]
                             | ["addon", "list", "--repo-name", _]
+                            | [
+                                "addon",
+                                "set",
+                                "--repo-name",
+                                _,
+                                "--addon",
+                                _,
+                                "--enabled",
+                                "true" | "false"
+                            ]
                     ),
-                    "cli-command supports only isolated config, profile, addon-query and offline Workshop commands"
+                    "cli-command supports only isolated config, profile, addon-query, addon selection and offline Workshop commands"
                 );
                 ensure!(
                     operation["expected_exit_code"]
@@ -322,7 +332,17 @@ pub fn validate(case: &Value) -> Result<()> {
                     | ["workshop", "remove", _, "--delete-data", "--yes"]
                     | ["profile", "add", "--repo-name", _, "--profile", _]
                     | ["profile", "select", "--repo-name", _, "--profile", _]
-                    | ["addon", "list", "--repo-name", _] => &[],
+                    | ["addon", "list", "--repo-name", _]
+                    | [
+                        "addon",
+                        "set",
+                        "--repo-name",
+                        _,
+                        "--addon",
+                        _,
+                        "--enabled",
+                        _,
+                    ] => &[],
                     _ => unreachable!(),
                 };
                 ensure!(
@@ -358,6 +378,35 @@ pub fn validate(case: &Value) -> Result<()> {
                         harness == "gui" && operation["allow_read"].as_bool() != Some(true)
                     },
                     "CLI test file locks require allow_read:true; GUI test file locks remain exclusive"
+                );
+            }
+            if operation["op"].as_str() == Some("seed-interrupted-update") {
+                ensure!(
+                    harness == "gui",
+                    "seed-interrupted-update replays a lost GUI process and needs the gui harness"
+                );
+                let files = operation["files"]
+                    .as_array()
+                    .filter(|files| !files.is_empty())
+                    .context("seed-interrupted-update requires a non-empty files array")?;
+                for file in files {
+                    ensure!(
+                        file["path"].is_string()
+                            && matches!(
+                                file["state"].as_str(),
+                                Some("renamed-aside" | "promoted" | "backup-lost")
+                            ),
+                        "seed-interrupted-update files need a path and a state of renamed-aside, promoted or backup-lost"
+                    );
+                }
+                ensure!(
+                    operation["restore_requested"].is_null()
+                        || operation["restore_requested"].is_boolean(),
+                    "seed-interrupted-update restore_requested must be boolean"
+                );
+                ensure!(
+                    matches!(operation["header"].as_str(), None | Some("valid" | "torn")),
+                    "seed-interrupted-update header must be valid or torn"
                 );
             }
             if operation["op"].as_str() == Some("write-file") {

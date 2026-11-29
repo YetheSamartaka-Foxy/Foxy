@@ -467,10 +467,17 @@ pub fn plan_startup_quick_scan_repos(
             let mut join_set: JoinSet<(StartupRepositoryInstance, StartupQuickScanEligibility)> =
                 JoinSet::new();
             for repository in normalized_unique.iter().cloned() {
+                // The manifest cache locates the accepted empty-publication record, so an
+                // enabled addon the server publishes empty stays eligible after Refresh.
                 let context = Arc::new(
                     (*context)
                         .clone()
-                        .with_target_local_path(repository.local_path.clone()),
+                        .with_target_local_path(repository.local_path.clone())
+                        .with_manifest_cache(
+                            crate::core::utils::manifest_cache::ManifestCache::in_space(
+                                &crate::core::game::spaces::active_game_space_dir(),
+                            ),
+                        ),
                 );
                 join_set.spawn(async move {
                     let eligibility =

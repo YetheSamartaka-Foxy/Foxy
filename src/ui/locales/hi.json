@@ -1,4 +1,8 @@
 {
+    "Ticked addons stay loaded for this editor launch.": "चिह्नित ऐडऑन इस संपादक के इस लॉन्च तक लोड रहेंगे।",
+    "Could not refresh {repositories}. Foxy is checking shared files against their last known versions.": "{repositories} रीफ़्रेश नहीं हो सके। Foxy साझा फ़ाइलों की उनके आख़िरी ज्ञात संस्करणों से जाँच कर रहा है।",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept.": "रुके हुए अपडेट को पुनर्प्राप्त करते समय Foxy ने {count} फ़ाइलें फिर से डाउनलोड कीं। बाकी पुनर्प्राप्ति बैकअप सुरक्षित रखे गए।",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept..one": "रुके हुए अपडेट को पुनर्प्राप्त करते समय Foxy ने {count} फ़ाइल फिर से डाउनलोड की। बाकी पुनर्प्राप्ति बैकअप सुरक्षित रखे गए।",
     "Create folder": "फ़ोल्डर बनाएँ",
     "New folder": "नया फ़ोल्डर",
     "Edit folder": "फ़ोल्डर संपादित करें",

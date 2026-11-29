@@ -19,6 +19,7 @@ mod references;
 mod replay;
 mod report;
 mod run;
+mod seed_recovery;
 mod seed_state;
 mod suite;
 

@@ -1,4 +1,8 @@
 {
+    "Ticked addons stay loaded for this editor launch.": "افزونه‌های علامت‌خورده در این بارِ اجرای ویرایشگر بارگذاری‌شده می‌مانند.",
+    "Could not refresh {repositories}. Foxy is checking shared files against their last known versions.": "تازه‌سازی {repositories} ممکن نشد. Foxy فایل‌های مشترک را با آخرین نسخه‌های شناخته‌شدهٔ آن‌ها بررسی می‌کند.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept.": "Foxy هنگام بازیابی به‌روزرسانیِ متوقف‌شده، {count} فایل را دوباره دریافت کرد. نسخه‌های پشتیبانِ باقی‌مانده برای بازیابی نگه داشته شدند.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept..one": "Foxy هنگام بازیابی به‌روزرسانیِ متوقف‌شده، {count} فایل را دوباره دریافت کرد. نسخه‌های پشتیبانِ باقی‌مانده برای بازیابی نگه داشته شدند.",
     "Create folder": "پوشه ایجاد کنید",
     "New folder": "پوشه جدید",
     "Edit folder": "پوشه را ویرایش کنید",

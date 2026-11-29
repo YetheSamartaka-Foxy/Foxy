@@ -1,6 +1,7 @@
 use super::{
     FoxyContext, FoxyMode, FoxyRepository, HashAlgorithmPreference, fetch_json_fresh,
-    repository_addon_paths_match_space_layout,
+    log_publication_provenance, publication_generated_by,
+    repository_addon_paths_match_space_layout, repository_space_generated_by,
 };
 use crate::core::db::params;
 use serde_json::Value;
@@ -116,6 +117,7 @@ pub(crate) async fn probe_prepared_repository_checksum(
     let mut data = fetch_json_fresh(context.clone(), &format!("{normalized_url}repo.json"))
         .await
         .ok()?;
+    let mut provenance = publication_generated_by(&data).map(|label| format!("repo.json {label}"));
     let remote_foxy_mode = FoxyMode::from_db_str(
         data.get("foxyMode")
             .and_then(Value::as_str)
@@ -136,6 +138,9 @@ pub(crate) async fn probe_prepared_repository_checksum(
         )
         .await
         .ok()?;
+        if let Some(label) = publication_generated_by(&data) {
+            provenance = Some(format!("foxy_addons.json {label}"));
+        }
     }
     let checksum = data.get("checksum")?.as_str()?.trim();
     if checksum.is_empty() {
@@ -146,10 +151,18 @@ pub(crate) async fn probe_prepared_repository_checksum(
     let stored = stored_addons(&context, repository.id).await?;
     if remote.values().any(|version| version.checksum.is_empty())
         || remote != stored
-        || !repository_addon_paths_match_space_layout(context, repository).await
+        || !repository_addon_paths_match_space_layout(context.clone(), repository).await
     {
         log::info!("Prepared download metadata changed; rebuilding the update plan");
         return None;
+    }
+    if provenance.is_none() {
+        provenance = repository_space_generated_by(&context, &normalized_url)
+            .await
+            .map(|label| format!("repository_space.json {label}"));
+    }
+    if let Some(provenance) = provenance.as_deref() {
+        log_publication_provenance(&context, provenance, checksum);
     }
     Some(checksum.to_string())
 }

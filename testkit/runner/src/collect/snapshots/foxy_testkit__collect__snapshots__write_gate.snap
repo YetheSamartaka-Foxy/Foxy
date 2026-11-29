@@ -24,6 +24,8 @@ expression: "digest(&corpus(\"write-gate\"))"
     "prepared_queue_reuses": 0,
     "pipeline_outcome": null,
     "failed_pipelines": 0,
+    "incomplete_pipelines": 0,
+    "failed_syncs": 0,
     "content_refresh_runs": 0,
     "content_refresh_files_sampled": 0,
     "hash_source_segments_files": 0,

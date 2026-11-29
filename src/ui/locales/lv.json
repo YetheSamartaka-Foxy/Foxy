@@ -1,4 +1,8 @@
 {
+    "Ticked addons stay loaded for this editor launch.": "Atzīmētie papildinājumi paliks ielādēti šīs redaktora palaišanas laikā.",
+    "Could not refresh {repositories}. Foxy is checking shared files against their last known versions.": "Neizdevās atsvaidzināt {repositories}. Foxy pārbauda koplietotos failus, salīdzinot tos ar pēdējām zināmajām versijām.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept.": "Atjaunojot pārtrauktu atjauninājumu, Foxy vēlreiz lejupielādēja {count} failus. Atlikušās atkopšanas rezerves kopijas tika saglabātas.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept..one": "Atjaunojot pārtrauktu atjauninājumu, Foxy vēlreiz lejupielādēja {count} failu. Atlikušās atkopšanas rezerves kopijas tika saglabātas.",
     "Create folder": "Izveidot mapi",
     "New folder": "Jauna mape",
     "Edit folder": "Rediģēt mapi",

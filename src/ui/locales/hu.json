@@ -1,4 +1,8 @@
 {
+    "Ticked addons stay loaded for this editor launch.": "A bejelölt kiegészítők a szerkesztő mostani indítása alatt betöltve maradnak.",
+    "Could not refresh {repositories}. Foxy is checking shared files against their last known versions.": "Nem sikerült frissíteni a következőket: {repositories}. A Foxy a megosztott fájlokat az utolsó ismert verzióikkal veti össze.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept.": "A megszakadt frissítés helyreállításakor a Foxy ismét letöltött {count} fájlt. A megmaradt helyreállítási biztonsági mentéseket megtartotta.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept..one": "A megszakadt frissítés helyreállításakor a Foxy ismét letöltött {count} fájlt. A megmaradt helyreállítási biztonsági mentéseket megtartotta.",
     "Create folder": "Mappa létrehozása",
     "New folder": "Új mappa",
     "Edit folder": "Mappa szerkesztése",

@@ -1,4 +1,8 @@
 {
+    "Ticked addons stay loaded for this editor launch.": "Märgitud lisad jäävad selle redaktori käivitamise ajaks laadituks.",
+    "Could not refresh {repositories}. Foxy is checking shared files against their last known versions.": "{repositories} värskendamine nurjus. Foxy võrdleb jagatud faile nende viimati teadaolevate versioonidega.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept.": "Katkenud värskenduse taastamisel laadis Foxy {count} faili uuesti alla. Allesjäänud taastamise varukoopiad jäeti alles.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept..one": "Katkenud värskenduse taastamisel laadis Foxy faili {count} uuesti alla. Allesjäänud taastamise varukoopiad jäeti alles.",
     "Create folder": "Loo kaust",
     "New folder": "Uus kaust",
     "Edit folder": "Redigeeri kausta",

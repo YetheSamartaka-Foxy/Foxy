@@ -1,4 +1,9 @@
 {
+    "Ticked addons stay loaded for this editor launch.": "Zaškrtnuté doplňky zůstanou načtené po dobu tohoto spuštění editoru.",
+    "Could not refresh {repositories}. Foxy is checking shared files against their last known versions.": "Nepodařilo se obnovit {repositories}. Foxy kontroluje sdílené soubory podle jejich posledních známých verzí.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept.": "Při obnově přerušené aktualizace Foxy znovu stáhl {count} souborů. Zbývající záložní kopie pro obnovu byly zachovány.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept..one": "Při obnově přerušené aktualizace Foxy znovu stáhl {count} soubor. Zbývající záložní kopie pro obnovu byly zachovány.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept..few": "Při obnově přerušené aktualizace Foxy znovu stáhl {count} soubory. Zbývající záložní kopie pro obnovu byly zachovány.",
     "Create folder": "Vytvořit složku",
     "New folder": "Nová složka",
     "Edit folder": "Upravit složku",

@@ -1,4 +1,8 @@
 {
+    "Ticked addons stay loaded for this editor launch.": "チェックしたアドオンは、今回のエディター起動中は読み込まれたままになります。",
+    "Could not refresh {repositories}. Foxy is checking shared files against their last known versions.": "{repositories}を更新できませんでした。Foxyは共有ファイルを最後に確認されたバージョンと照合しています。",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept.": "中断された更新の復旧中に、Foxyはファイルを{count}個再ダウンロードしました。残っている復旧用バックアップは保持されました。",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept..one": "中断された更新の復旧中に、Foxyはファイルを{count}個再ダウンロードしました。残っている復旧用バックアップは保持されました。",
     "Create folder": "フォルダーの作成",
     "New folder": "新しいフォルダー",
     "Edit folder": "フォルダーを編集する",

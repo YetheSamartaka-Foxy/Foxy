@@ -1733,6 +1733,119 @@ that guards it.
     even when their links resolve within an owned root, and validate only the
     scoped link set. Selected links still require explicit approval and fail on
     retargeting; broad retained-file maintenance keeps its separate review scope.
+11. **Ordinary local state never blocks an update.** 1.2.1 updated these
+    installs; 1.2.2 and 1.2.3 added fail-closed gates that turned benign
+    states into "Verification is incomplete", withheld update diffs, prior-
+    recovery failures on every click, and updates that needed a second click.
+    Each state below is repair work or recovery bookkeeping, never a reason to
+    stop. A gate may fail closed only on real evidence: an I/O error, a root
+    that disappeared or is unreachable, recovery data that still exists and
+    cannot be applied.
+    - A local file shorter or longer than the manifest, with or without parts,
+      is a mismatch to download, not an unreadable file. Guarded by
+      `shorter_local_file_hashes_readable_parts_for_delta_planning` and
+      `whole_file_length_change_is_a_mismatch_not_an_unreadable_file`.
+    - Missing files are absent, not read problems, and stay out of the
+      integrity notice (`integrity_notice_shows_only_verification_blockers`).
+    - Foxy's own artifacts (`.foxy-write.lock`, `*.foxy.part`, `*.foxy.part.meta`,
+      `*.foxy.tmp`, `*.foxy.bak`) are never layout, cleanup, or user-content
+      evidence (`interrupted_install_artifacts_do_not_block_repository_check`).
+    - A layout mismatch needs matching names and sizes elsewhere in the folder
+      (`unrelated_files_do_not_block_an_addon_download`).
+    - A newly enabled addon without stored file rows asks for Refresh, and an
+      addon the server publishes empty stays eligible in every context, startup
+      included (`local_check_requires_file_metadata_for_newly_enabled_addon`).
+    - Rollback recovery always converges through its ladder: designed route
+      (revert on restore intent, otherwise forward recovery), then the
+      tolerant rungs, then, before a download, the last resort that archives
+      what is still unresolved, keeps those backups and downloads the files
+      again (see the rollback rule in `CORE_CONVENTIONS.md`). Guarded by
+      `rollback_sidecars_survive_download_cleanup`,
+      `rollback_sidecars_lost_for_approved_removals_are_archived_on_recovery`,
+      `forward_recovery_tolerates_an_addon_folder_deleted_after_the_kill`,
+      `requested_restore_completes_after_a_kill_between_rename_and_journal`,
+      `unrestorable_record_is_kept_at_startup_and_settled_before_a_download`,
+      `unavailable_backup_keeps_evidence_at_startup_and_requeues_the_target_before_a_download`,
+      `unreadable_header_is_rebuilt_from_the_journal_for_forward_recovery`,
+      `an_unreadable_record_is_set_aside_unchanged_without_blocking_the_update`
+      and `unreadable_session_that_registered_nothing_is_set_aside`.
+    - Leftover `.foxy.bak` files never fail an update: a redundant one beside
+      its original is swept, one that may be the last copy is kept, and an
+      occupied backup name gets a separate name
+      (`leftover_backups_are_swept_only_beside_their_original`,
+      `a_leftover_backup_that_cannot_be_removed_gets_a_separate_backup_name`).
+    - An empty download queue with updates still pending falls back to a
+      whole-file download of the pending addons' files that are not proven
+      clean, or of every file of those addons when none stands out
+      (`queue_fallback::queue_pending_addons`, guarded by
+      `pending_addon_fallback_queues_only_files_not_proven_clean` and
+      `pending_addon_fallback_redownloads_the_whole_addon_when_nothing_stands_out`).
+      Pending removals the cleanup planner did not approve finish as
+      `completed-cleanup-skipped` and stay pending. If the fallback still has no
+      files, log `retrying-empty-queue` and rebuild the repository metadata once
+      in the same action. Exhaustion reports `failed-empty-queue` and keeps pending work.
+    - An unexpected file that cannot be removed stays in place and pending; the
+      rest of the update completes, and the next Download removes it.
+    - Post-download checksum mismatches trigger selective whole-file repair
+      without patch or resume state, then single-stream repair without ranges.
+      An interrupted single stream starts over from byte zero with bounded
+      retries so recovery keeps bypassing the server's range responses.
+      If both fail, the one fresh attempt (H13) rebuilds metadata and transfers
+      whole files even after an incomplete rollback. Cancellation stops retries.
+      A partial file resumes only with a sidecar bound to the current manifest
+      size and remote checksum. Legacy partials without that evidence restart.
+      The ranged downloader must fetch from byte zero when an older, shorter
+      part survives with missing or incompatible metadata, even if whole chunks
+      fit in that prefix. The loopback regression
+      `ranged_download_replaces_an_older_short_part_with_legacy_metadata`
+      checks the requested ranges, promoted bytes, and sidecar cleanup.
+    - New recovery records fall back to the default data folder when the
+      configured temporary folder is not writable; recovery scans both.
+    - CLI destinations require `--approve-linked-targets` for junctions and
+      symlinks or `--approve-storage-change` for changed devices. The error
+      lists each destination still missing approval.
+    - Offline overlapping siblings use their pre-refresh file expectations.
+      Compatible shared writes proceed with a notice. Retain stale-owned
+      cleanup paths and block mismatching or unproven repository-space writes.
+    - The first Download click does the work: a retry with no state change must
+      not succeed where the first attempt failed.
+
+    A run may still stop, with an actionable message, only for a condition the
+    user can change and that an unchanged retry would hit again: a target held
+    open by another program (`TargetsInUse`), unreachable storage, unapproved
+    linked targets, server files that fail the bounded repair sequence, or no
+    writable folder for recovery records.
+
+    The user flows are replayed by the testkit cases
+    `testkit/examples/state-u01-grown-files-one-click.example.json` through
+    `state-u10-stale-download-part.example.json`. U06 replays a bootstrap Refresh
+    over older, shorter files after a database rebuild, the shape that failed
+    on 1.2.3 with `failed-cleanup-preflight`. U07 seeds an interrupted update
+    whose revert cannot finish (one backup held open, one lost), the chain that
+    left every 1.2.3 Download stopping with `failed-prior-recovery`. U08 places
+    leftover backups, U09 holds a dropped file open during the Download, and U10
+    seeds unchecked partials across a same-size republication.
+    Each asserts `failed_pipelines`, `incomplete_pipelines` and `failed_syncs`
+    are 0, because a Download that fails before transfer writes no `Pipeline
+    summary` line, only `Repository sync finished: ... success=false`. Grep a
+    user log for `Verification is incomplete`, `Withholding incomplete update
+    diff`, `is shorter than the remote layout`, `Read failed for`,
+    `failed-prior-recovery`, `Previous update recovery is unreadable`,
+    `rollback failed for`, `Downloaded-file verification evidence`, `contain
+    files on disk, but the expected files were not found`, and, from this
+    build on, `Retired an interrupted update's recovery record`, `Kept the
+    recovery record of an interrupted update`, `Download queue was empty`,
+    `Skipped removing`, `leftover rollback backups` and `Rollback also failed`.
+
+    `state-u11-verification-retry.example.json` serves a same-length file with
+    bytes that disagree with its manifest. Verify the failed outcome and prior
+    payload after the bounded repairs, then switch to the matching bytes and
+    require a clean update with the independent oracle.
+
+    `state-u12-single-stream-repair.example.json` alters the bytes in ranged
+    responses while preserving their lengths and headers, then truncates the
+    first two whole responses. A single Download must restart from byte zero,
+    verify against the same publication, and clear the pending update.
 
 Diagnostic lines to grep first in a user log for these cases:
 `Carried local part state across manifest update`, `Delta plan skipped`,

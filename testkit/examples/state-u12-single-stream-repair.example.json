@@ -1,0 +1,50 @@
+{
+  "id": "state-u12-single-stream-repair-ssd",
+  "kind": "perf",
+  "description": "Corrupt ranged responses and truncate the first two whole-file responses. Require one Download to verify the complete payload.",
+  "build": "release",
+  "harness": "gui",
+  "timeout_s": 180,
+  "origin": {
+    "root": "${RUN_DIR}/origin",
+    "port": 18312,
+    "corrupt_range_path_suffix": "/addons/part_00000.bin",
+    "truncate_first_responses": 2,
+    "truncate_after_bytes": 524288,
+    "truncate_path_suffix": "/addons/part_00000.bin",
+    "truncate_whole_responses_only": true,
+    "synthetic": [
+      { "root": "${RUN_DIR}/origin", "seed": 20261154, "mods": 1, "files_per_mod": 1, "file_bytes": 12582912 }
+    ]
+  },
+  "repository": {
+    "name": "RepoAlpha",
+    "address": "http://127.0.0.1:18312/",
+    "path": "${RUN_DIR}/repo-alpha",
+    "space_id": null
+  },
+  "operations": [
+    {
+      "op": "download",
+      "label": "verify-after-interrupted-single-stream-repair",
+      "wait_timeout_s": 120,
+      "expect_outcome": "completed",
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "summary.files_updated", "min": 1 }
+      ]
+    },
+    { "op": "assert-pending-update-count", "minimum": 0, "maximum": 0 }
+  ],
+  "repetitions": 1,
+  "warmup": false,
+  "guards": {
+    "require_storage_class": "ssd",
+    "require_no_other_foxy": true,
+    "require_clean_worktree": false,
+    "fail_on_db_wipe": true,
+    "max_run_gb": 1,
+    "oracle_command": ["${REPO_ROOT}/target/release/foxy-testkit-oracle.exe", "--repository-path", "${REPOSITORY_PATH}"]
+  }
+}

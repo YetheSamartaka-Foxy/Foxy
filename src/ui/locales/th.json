@@ -1,4 +1,8 @@
 {
+    "Ticked addons stay loaded for this editor launch.": "ส่วนเสริมที่เลือกจะยังโหลดอยู่ตลอดการเปิดโปรแกรมแก้ไขครั้งนี้",
+    "Could not refresh {repositories}. Foxy is checking shared files against their last known versions.": "รีเฟรช {repositories} ไม่ได้ Foxy กำลังตรวจสอบไฟล์ที่แชร์กับเวอร์ชันล่าสุดที่ทราบ",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept.": "ระหว่างกู้คืนการอัปเดตที่หยุดชะงัก Foxy ดาวน์โหลดไฟล์ {count} ไฟล์อีกครั้ง และเก็บข้อมูลสำรองสำหรับการกู้คืนที่เหลือไว้",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept..one": "ระหว่างกู้คืนการอัปเดตที่หยุดชะงัก Foxy ดาวน์โหลดไฟล์ {count} ไฟล์อีกครั้ง และเก็บข้อมูลสำรองสำหรับการกู้คืนที่เหลือไว้",
     "Create folder": "สร้างโฟลเดอร์",
     "New folder": "โฟลเดอร์ใหม่",
     "Edit folder": "แก้ไขโฟลเดอร์",

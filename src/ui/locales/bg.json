@@ -1,4 +1,9 @@
 {
+    "Ticked addons stay loaded for this editor launch.": "Отметнатите добавки остават заредени при това стартиране на редактора.",
+    "Could not refresh {repositories}. Foxy is checking shared files against their last known versions.": "Неуспешно обновяване на {repositories}. Foxy проверява споделените файлове спрямо последните им известни версии.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept.": "Foxy изтегли отново {count} файла при възстановяване на прекъсната актуализация. Останалите резервни копия за възстановяване са запазени.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept..one": "Foxy изтегли отново {count} файл при възстановяване на прекъсната актуализация. Останалите резервни копия за възстановяване са запазени.",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept..few": "Foxy изтегли отново {count} файла при възстановяване на прекъсната актуализация. Останалите резервни копия за възстановяване са запазени.",
     "Create folder": "Създаване на папка",
     "New folder": "Нова папка",
     "Edit folder": "Редактиране на папка",

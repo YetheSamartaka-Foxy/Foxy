@@ -19,6 +19,14 @@ impl Drop for SharedVersionFixture {
 
 impl SharedVersionFixture {
     async fn new(published_file_checksum: &str) -> Self {
+        Self::new_with_sibling_state(published_file_checksum, "STALE_FILE", false).await
+    }
+
+    async fn new_with_sibling_state(
+        published_file_checksum: &str,
+        sibling_file_checksum: &str,
+        offline: bool,
+    ) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let sibling_url = format!("http://{}/", listener.local_addr().unwrap());
         let manifest = serde_json::json!({
@@ -38,6 +46,13 @@ impl SharedVersionFixture {
                 let length = stream.read(&mut request).await.unwrap();
                 let request = String::from_utf8_lossy(&request[..length]);
                 let path = request.split_whitespace().nth(1).unwrap_or_default();
+                if offline {
+                    stream
+                        .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .await
+                        .unwrap();
+                    continue;
+                }
                 let body = match path {
                     "/repo.json" => {
                         r#"{"repoName":"RepoAlpha","checksum":"REPO","foxyMode":"FoxyModeV1"}"#
@@ -93,8 +108,8 @@ impl SharedVersionFixture {
             "INSERT INTO files \
              (id,name,remote_path,local_path,local_checksum,remote_checksum,length,data_order) VALUES \
              (10,'data.bin','http://repo.example.invalid:8080/@mod_01/data.bin','R:/Mods/Shared/@mod_01/data.bin','OLD_FILE','NEW_FILE',4,0), \
-             (20,'data.bin',?,'R:/Mods/Shared/@mod_01/data.bin','STALE_FILE','STALE_FILE',4,0)",
-            params![format!("{sibling_url}@mod_01/data.bin")],
+             (20,'data.bin',?,'R:/Mods/Shared/@mod_01/data.bin','STALE_FILE',?,4,0)",
+            params![format!("{sibling_url}@mod_01/data.bin"), sibling_file_checksum],
         )
         .await
         .unwrap();
@@ -129,13 +144,32 @@ impl SharedVersionFixture {
     }
 
     async fn check(&self) -> SharedVersionConflicts {
+        self.check_with_cleanup_paths(&[]).await
+    }
+
+    async fn check_with_cleanup_paths(&self, cleanup_paths: &[String]) -> SharedVersionConflicts {
         tokio::time::timeout(
             std::time::Duration::from_secs(10),
             check_shared_version_conflicts_with_cleanup_paths(
                 self.context.clone(),
                 "http://repo.example.invalid:8080/",
                 &[(self.sibling_url.clone(), "R:/Mods/Shared".to_owned())],
-                &[],
+                cleanup_paths,
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    }
+
+    async fn shield_cleanup_paths(&self, cleanup_paths: &[String]) -> SharedVersionConflicts {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            refresh_cleanup_shielding_siblings(
+                self.context.clone(),
+                "http://repo.example.invalid:8080/",
+                &[(self.sibling_url.clone(), "R:/Mods/Shared".to_owned())],
+                cleanup_paths,
             ),
         )
         .await
@@ -203,6 +237,54 @@ async fn genuinely_incompatible_shared_files_still_block_after_manifest_refresh(
         .unwrap()
         .unwrap();
     assert_eq!(sibling_part.get_string("remote_checksum").unwrap(), "PART");
+}
+
+#[tokio::test]
+async fn offline_strict_sibling_uses_compatible_stale_expectations() {
+    let fixture = SharedVersionFixture::new_with_sibling_state("NEW_FILE", "NEW_FILE", true).await;
+    let conflicts = fixture.check().await;
+    assert!(conflicts.blocking.is_empty());
+    assert!(conflicts.advisory.is_empty());
+    assert_eq!(conflicts.stale_repositories, vec!["RepoAlpha"]);
+    let sibling = fixture
+        .context
+        .db()
+        .query_one("SELECT remote_checksum FROM files WHERE id = 20", params![])
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(sibling.get_string("remote_checksum").unwrap(), "NEW_FILE");
+}
+
+#[tokio::test]
+async fn offline_strict_sibling_keeps_known_conflicts_blocked() {
+    let fixture =
+        SharedVersionFixture::new_with_sibling_state("NEW_FILE", "OTHER_FILE", true).await;
+    let conflicts = fixture.check().await;
+    assert_eq!(conflicts.blocking, vec!["RepoAlpha (#2)"]);
+    assert_eq!(conflicts.stale_repositories, vec!["RepoAlpha"]);
+}
+
+#[tokio::test]
+async fn offline_strict_sibling_with_unknown_file_checksum_fails_closed() {
+    let fixture = SharedVersionFixture::new_with_sibling_state("NEW_FILE", "", true).await;
+    let conflicts = fixture.check().await;
+    assert_eq!(conflicts.blocking, vec!["RepoAlpha (#2)"]);
+}
+
+#[tokio::test]
+async fn offline_sibling_protects_only_its_cleanup_candidate_path() {
+    let fixture = SharedVersionFixture::new_with_sibling_state("NEW_FILE", "NEW_FILE", true).await;
+    let protected_path = "R:/Mods/Shared/@mod_01/data.bin".to_string();
+    let conflicts = fixture
+        .shield_cleanup_paths(std::slice::from_ref(&protected_path))
+        .await;
+    assert!(conflicts.blocking.is_empty());
+    assert_eq!(conflicts.stale_repositories, vec!["RepoAlpha"]);
+    assert_eq!(
+        conflicts.protected_cleanup_paths,
+        HashSet::from([path_key(&protected_path)])
+    );
 }
 
 async fn seed_and_check_cleanup_overlap(

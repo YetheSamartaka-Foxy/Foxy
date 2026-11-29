@@ -1,0 +1,83 @@
+{
+  "id": "state-u07-unrestorable-recovery-one-click-ssd",
+  "kind": "perf",
+  "description": "An interrupted update left a recovery record that cannot be fully restored: a revert was requested, one backup is held open by another program, one file is already reverted-ready, and one file lost both its original and its backup. Startup must not block, and the first Download must settle the record (designed revert, then the confirmed-missing rung, then the last resort that archives the unresolved entry and downloads that file again) and finish in one click. Guards the 1.2.3 chain where a failed rollback left every later Download stopping with prior-recovery errors.",
+  "build": "release",
+  "harness": "gui",
+  "timeout_s": 900,
+  "origin": {
+    "root": "${RUN_DIR}/origin-v1",
+    "port": 18307,
+    "synthetic": [
+      { "root": "${RUN_DIR}/origin-v1", "seed": 20261142, "mods": 1, "files_per_mod": 8, "file_bytes": 262144 },
+      { "root": "${RUN_DIR}/origin-v2", "seed": 20261143, "mods": 1, "files_per_mod": 8, "file_bytes": 262144 }
+    ]
+  },
+  "repository": {
+    "name": "RepoAlpha",
+    "address": "http://127.0.0.1:18307/",
+    "path": "${RUN_DIR}/repo-alpha",
+    "space_id": null
+  },
+  "operations": [
+    { "op": "download", "label": "seed-v1", "setup_once": true, "wait_timeout_s": 180 },
+    { "op": "origin-switch", "root": "${RUN_DIR}/origin-v2" },
+    {
+      "op": "remote-refresh",
+      "label": "refresh-offers-update",
+      "wait_timeout_s": 180,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 }
+      ]
+    },
+    {
+      "op": "seed-interrupted-update",
+      "restore_requested": true,
+      "files": [
+        { "path": "${RUN_DIR}/repo-alpha/@synthetic_000/addons/part_00000.bin", "state": "renamed-aside" },
+        { "path": "${RUN_DIR}/repo-alpha/@synthetic_000/addons/part_00001.bin", "state": "promoted" },
+        { "path": "${RUN_DIR}/repo-alpha/@synthetic_000/addons/part_00002.bin", "state": "backup-lost" }
+      ]
+    },
+    { "op": "acquire-test-file-lock", "path": "${RUN_DIR}/repo-alpha/@synthetic_000/addons/part_00000.bin.foxy.bak" },
+    { "op": "startup", "label": "restart-with-unrestorable-recovery", "wait_timeout_s": 180 },
+    {
+      "op": "download",
+      "label": "first-click-despite-unrestorable-recovery",
+      "wait_timeout_s": 300,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 },
+        { "path": "summary.files_updated", "min": 8 }
+      ]
+    },
+    { "op": "assert-file-exists", "path": "${RUN_DIR}/config/games/arma3/interrupted_updates/unresolved/1-seededrecovery.json" },
+    { "op": "assert-file-exists", "path": "${RUN_DIR}/config/games/arma3/interrupted_updates/unrestorable/1-seededrecovery.json" },
+    { "op": "release-test-file-lock", "path": "${RUN_DIR}/repo-alpha/@synthetic_000/addons/part_00000.bin.foxy.bak" },
+    {
+      "op": "quick-check",
+      "label": "clean-after-recovery",
+      "keep_hash_record": true,
+      "wait_timeout_s": 120,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 }
+      ]
+    },
+    { "op": "assert-pending-update-count", "minimum": 0, "maximum": 0 }
+  ],
+  "repetitions": 1,
+  "warmup": false,
+  "guards": {
+    "require_storage_class": "ssd",
+    "require_no_other_foxy": true,
+    "require_clean_worktree": false,
+    "fail_on_db_wipe": true,
+    "max_run_gb": 1,
+    "oracle_command": ["${REPO_ROOT}/target/release/foxy-testkit-oracle.exe", "--repository-path", "${REPOSITORY_PATH}"]
+  }
+}

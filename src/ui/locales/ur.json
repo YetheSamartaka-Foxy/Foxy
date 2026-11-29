@@ -1,4 +1,8 @@
 {
+    "Ticked addons stay loaded for this editor launch.": "منتخب کیے گئے ایڈآن اس ایڈیٹر کے اس بار چلنے تک لوڈ رہیں گے۔",
+    "Could not refresh {repositories}. Foxy is checking shared files against their last known versions.": "{repositories} کو تازہ نہیں کیا جا سکا۔ Foxy مشترکہ فائلوں کو ان کے آخری معلوم ورژنز سے ملا کر دیکھ رہا ہے۔",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept.": "رکی ہوئی اپ ڈیٹ کی بحالی کے دوران Foxy نے {count} فائلیں دوبارہ ڈاؤن لوڈ کیں۔ باقی ماندہ بحالی بیک اپ محفوظ رکھے گئے۔",
+    "Foxy downloaded {count} files again while recovering an interrupted update. Any remaining recovery backups were kept..one": "رکی ہوئی اپ ڈیٹ کی بحالی کے دوران Foxy نے {count} فائل دوبارہ ڈاؤن لوڈ کی۔ باقی ماندہ بحالی بیک اپ محفوظ رکھے گئے۔",
     "Create folder": "فولڈر بنائیں",
     "New folder": "نیا فولڈر",
     "Edit folder": "فولڈر میں ترمیم کریں۔",

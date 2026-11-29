@@ -176,6 +176,7 @@ pub fn write_foxy_addons_json(
     let (required_mods, optional_mods) = collect_mod_entries(mods, |m| m.checksums.unwrap_blake3());
 
     let foxy_addons = FoxyAddonsJson {
+        generated_by: crate::types::GeneratedBy::current(),
         version: FOXY_MODE_VERSION.to_string(),
         hash_algorithm: "BLAKE3".to_string(),
         checksum: foxy_repo_checksum.to_string(),
@@ -227,6 +228,7 @@ pub fn write_repo_json(
     let (repo_image_checksum, icon_image_checksum) = process_images(config, base, output_dir)?;
 
     let repo = RepoJson {
+        generated_by: crate::types::GeneratedBy::current(),
         repo_name: config.repo_name.clone(),
         game: (config.game != RepoGame::Arma3).then_some(config.game),
         chunking: config.chunking,
@@ -397,6 +399,7 @@ mod tests {
     #[test]
     fn repo_json_serializes_swifty_compatibility_fields() {
         let repo = RepoJson {
+            generated_by: crate::types::GeneratedBy::current(),
             game: None,
             chunking: crate::types::Chunking::Fixed,
             repo_name: "Repo".to_string(),
@@ -453,11 +456,13 @@ mod tests {
             )
         );
         assert!(json.contains("\"version\":\"3.2.0.0\""));
+        assert!(json.contains("\"generatedBy\":{\"version\":"));
     }
 
     #[test]
     fn repo_json_includes_foxy_mode_when_set() {
         let repo = RepoJson {
+            generated_by: crate::types::GeneratedBy::current(),
             game: None,
             chunking: crate::types::Chunking::Fixed,
             repo_name: "FoxyRepo".to_string(),

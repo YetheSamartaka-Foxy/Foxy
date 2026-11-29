@@ -59,7 +59,12 @@ pub(crate) fn accepted_empty_scope(
     path: &str,
 ) -> Result<(bool, HashSet<String>), String> {
     let Some(record_path) = empty_publication_path(context) else {
-        return Ok((false, context.empty_remote_addon_names()));
+        let names = context
+            .empty_remote_addon_names()
+            .into_iter()
+            .map(|name| name.to_lowercase())
+            .collect();
+        return Ok((false, names));
     };
     let stored = load_empty_publications(&record_path)?;
     Ok(stored

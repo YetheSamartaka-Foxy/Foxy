@@ -343,6 +343,10 @@ impl Foxy {
             ProgressEvent::SharedVersionWarning { repositories } => {
                 repositories.iter().map(Self::heap_bytes_of_string).sum()
             }
+            ProgressEvent::UpdateNotice(crate::core::api::UpdateNotice::StaleSharedMetadata {
+                repositories,
+            }) => repositories.iter().map(Self::heap_bytes_of_string).sum(),
+            ProgressEvent::UpdateNotice(_) => 0,
             ProgressEvent::LocalDrift { addons } => {
                 addons.iter().map(Self::heap_bytes_of_string).sum()
             }

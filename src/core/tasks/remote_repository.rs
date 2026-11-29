@@ -40,6 +40,103 @@ struct RemoteRepositoryManifest {
     app_update_url: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GeneratedBy {
+    version: String,
+    commit: String,
+}
+
+impl GeneratedBy {
+    fn validated_label(&self) -> Option<String> {
+        let version = self.version.trim();
+        let commit = self.commit.trim();
+        let version_valid = !version.is_empty()
+            && version.len() <= 64
+            && version
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".+-_".contains(&b));
+        let revision = commit.strip_suffix("-dirty").unwrap_or(commit);
+        let commit_valid = commit == "unknown"
+            || ((7..=64).contains(&revision.len())
+                && revision.bytes().all(|b| b.is_ascii_hexdigit()));
+        (version_valid && commit_valid).then(|| format!("version={version} commit={commit}"))
+    }
+}
+
+fn publication_generated_by(data: &Value) -> Option<String> {
+    serde_json::from_value::<GeneratedBy>(data.get("generatedBy")?.clone())
+        .ok()?
+        .validated_label()
+}
+
+async fn repository_space_generated_by(
+    context: &FoxyContext,
+    repository_url: &str,
+) -> Option<String> {
+    const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+    let mut source_url = reqwest::Url::parse(context.repository_space_source.as_deref()?).ok()?;
+    if !matches!(source_url.scheme(), "http" | "https") {
+        return None;
+    }
+    if !source_url.path().to_ascii_lowercase().ends_with(".json") {
+        source_url
+            .path_segments_mut()
+            .ok()?
+            .pop_if_empty()
+            .push("repository_space.json");
+    }
+    let repository_key = crate::core::models::repository::repository_url_match_key(repository_url);
+    let cache_key = format!("{source_url}\n{repository_key}");
+    if let Some(cached) = context.cached_repository_space_stamp(&cache_key) {
+        return cached;
+    }
+
+    let result = async {
+        let mut response = context
+            .client
+            .get(source_url)
+            .timeout(std::time::Duration::from_secs(3))
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?;
+        if response
+            .content_length()
+            .is_some_and(|length| length > MAX_BODY_BYTES as u64)
+        {
+            return None;
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok()? {
+            if body.len().saturating_add(chunk.len()) > MAX_BODY_BYTES {
+                return None;
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let data: Value = serde_json::from_slice(&body).ok()?;
+        repository_space_publication_stamp(&data, &repository_key)
+    }
+    .await;
+    context.cache_repository_space_stamp(cache_key, result.clone());
+    result
+}
+
+fn repository_space_publication_stamp(data: &Value, repository_key: &str) -> Option<String> {
+    let entries = data.get("entries")?.as_array()?;
+    let listed = entries.iter().any(|entry| {
+        entry
+            .get("address")
+            .or_else(|| entry.get("Address"))
+            .and_then(Value::as_str)
+            .is_some_and(|address| {
+                crate::core::models::repository::repository_url_match_key(address) == repository_key
+            })
+    });
+    listed.then(|| publication_generated_by(data)).flatten()
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct RemoteRepositoryMetadata {
     pub foxy_mode: FoxyMode,
@@ -691,6 +788,8 @@ async fn remote_repository_attempt(
             }
         });
 
+    let mut provenance = publication_generated_by(&data).map(|label| format!("repo.json {label}"));
+
     let app_update_url = normalize_optional_url(manifest.app_update_url.as_deref());
     let name = manifest.repo_name;
     let image = manifest.repo_image_path;
@@ -768,6 +867,12 @@ async fn remote_repository_attempt(
             None,
         );
         return None;
+    }
+    if let Some(label) = foxy_addons_data.as_ref().and_then(publication_generated_by) {
+        provenance = Some(format!("foxy_addons.json {label}"));
+    }
+    if let Some(provenance) = provenance.as_deref() {
+        log_publication_provenance(&context, provenance, &remote_checksum);
     }
     if let Some(update_url) = &app_update_url {
         debug!(
@@ -1100,6 +1205,14 @@ async fn remote_repository_attempt(
     let mods_data = foxy_addons_data.unwrap_or(data);
 
     let repository = Arc::new(repository);
+    if provenance.is_none()
+        && let Some(label) = repository_space_generated_by(&context, &normalized_url).await
+    {
+        let source = format!("repository_space.json {label}");
+        log_publication_provenance(&context, &source, &remote_checksum);
+        provenance = Some(source);
+    }
+    context.set_publication_provenance(&repository, provenance);
 
     if let Err(error) = stage_manifests_for_publication(
         context.clone(),
@@ -1300,6 +1413,23 @@ async fn remote_repository_attempt(
     })
 }
 
+pub(crate) fn safe_checksum_label(checksum: &str) -> Option<String> {
+    let checksum = checksum.trim();
+    (matches!(checksum.len(), 32 | 40 | 64)
+        && checksum.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    .then(|| checksum.to_owned())
+}
+
+fn log_publication_provenance(context: &FoxyContext, provenance: &str, checksum: &str) {
+    let checksum = safe_checksum_label(checksum).unwrap_or_else(|| "unavailable".into());
+    info!(
+        "Publication provenance: source={} checksum={} op_id={}",
+        provenance,
+        checksum,
+        context.operation_id().unwrap_or("none")
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1312,6 +1442,104 @@ mod tests {
     #[test]
     fn default_repo_image_path_is_repo_png() {
         assert_eq!(default_repo_image_path(), "repo.png");
+    }
+
+    #[test]
+    fn generated_by_requires_bounded_safe_version_and_hex_commit() {
+        let valid = json!({"version": "1.2.3", "commit": "0123456789abcdef"});
+        assert_eq!(
+            publication_generated_by(&json!({"generatedBy": valid})),
+            Some("version=1.2.3 commit=0123456789abcdef".to_owned())
+        );
+        for invalid in [
+            json!({"version": "1.2.3\nsecret", "commit": "0123456789abcdef"}),
+            json!({"version": "1.2.3", "commit": "short"}),
+            json!({"version": "1.2.3", "commit": "zzzzzzzz"}),
+        ] {
+            assert!(publication_generated_by(&json!({"generatedBy": invalid})).is_none());
+        }
+        assert!(publication_generated_by(&json!({})).is_none());
+        for commit in ["0123456-dirty", "unknown"] {
+            assert_eq!(
+                publication_generated_by(
+                    &json!({"generatedBy": {"version": "1.2.4", "commit": commit}})
+                ),
+                Some(format!("version=1.2.4 commit={commit}"))
+            );
+        }
+    }
+
+    #[test]
+    fn checksum_logging_accepts_only_supported_hex_digests() {
+        assert_eq!(safe_checksum_label(&"a".repeat(32)), Some("a".repeat(32)));
+        assert_eq!(safe_checksum_label(&"a".repeat(40)), Some("a".repeat(40)));
+        assert_eq!(safe_checksum_label(&"B".repeat(64)), Some("B".repeat(64)));
+        assert!(safe_checksum_label("https://secret.invalid/token").is_none());
+        assert!(safe_checksum_label("short").is_none());
+    }
+
+    #[test]
+    fn repository_space_stamp_requires_exact_repository_membership() {
+        let stamp = json!({"version": "1.2.3", "commit": "0123456789abcdef"});
+        let matching = json!({
+            "generatedBy": stamp,
+            "entries": [{"address": "https://example.invalid/mods/RepoAlpha/"}]
+        });
+        let key = crate::core::models::repository::repository_url_match_key(
+            "https://example.invalid/mods/repoalpha",
+        );
+        assert_eq!(
+            repository_space_publication_stamp(&matching, &key),
+            Some("version=1.2.3 commit=0123456789abcdef".to_owned())
+        );
+        let mismatch = json!({
+            "generatedBy": {"version": "9.9.9", "commit": "abcdef0123456789"},
+            "entries": [{"address": "https://example.invalid/mods/OtherRepo/"}]
+        });
+        assert!(repository_space_publication_stamp(&mismatch, &key).is_none());
+        assert!(repository_space_publication_stamp(&json!({"entries": []}), &key).is_none());
+    }
+
+    #[tokio::test]
+    async fn repository_space_fallback_fetches_the_explicit_source_once() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let source = format!(
+            "http://{}/space/custom.json",
+            listener.local_addr().unwrap()
+        );
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0; 1024];
+            let length = stream.read(&mut request).await.unwrap();
+            assert!(
+                String::from_utf8_lossy(&request[..length]).contains("GET /space/custom.json ")
+            );
+            let body = r#"{"generatedBy":{"version":"1.2.3","commit":"0123456789abcdef"},"entries":[{"address":"https://example.invalid/repo/"}]}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        });
+        let context = crate::core::models::context::FoxyContext::new(
+            crate::core::tasks::db_turso::build_test_database().await,
+            reqwest::Client::new(),
+        )
+        .with_repository_space_source(Some(source));
+        assert!(
+            repository_space_generated_by(&context, "https://example.invalid/repo")
+                .await
+                .is_some()
+        );
+        assert!(
+            repository_space_generated_by(&context, "https://example.invalid/repo/")
+                .await
+                .is_some()
+        );
+        server.await.unwrap();
     }
 
     // ── normalize_optional_url ──────────────────────────────────────────

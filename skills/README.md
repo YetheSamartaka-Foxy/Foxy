@@ -62,11 +62,17 @@ The five foundation skills above provide implementation, maintenance, translatio
 | [foxy-release-readiness](foxy-release-readiness/SKILL.md) | Version provenance, update digests, packaged libraries, installers, and smoke checks |
 | [foxy-contract-docs-sync](foxy-contract-docs-sync/SKILL.md) | CLI/help/JSON/example/UI-copy contracts and user/server documentation parity |
 
+## Agent setup
+
+| Skill | Use for |
+| --- | --- |
+| [foxy-agent-model-check](foxy-agent-model-check/SKILL.md) | Check Gemini and Cursor role model availability and evaluate replacements on primary evidence |
+
 ## Using and maintaining skills
 
 In Codex invoke `$foxy-rust-change` or select a skill from `/skills`; in Claude Code invoke `/foxy-rust-change`. The other names work the same way. Automatic selection remains enabled. Other clients can read `skills/<name>/SKILL.md` directly. If a client does not refresh discovery during the session, restart it.
 
-Use the `explorer`, `worker`, `reviewer`, and `async-safety-reviewer` roles for bounded delegation. Their definitions and shared handoff contract are documented in [agent workflows](../conventions/AGENT_WORKFLOWS.md). Model choice and permissions inherit the session.
+Use the `explorer`, `worker`, `reviewer`, and `async-safety-reviewer` roles for bounded delegation. Codex and Claude Code inherit the session model. Cursor uses pinned Composer and Grok models. Antigravity uses each role's Gemini model through `cargo agent-check role`. [Agent workflows](../conventions/AGENT_WORKFLOWS.md)
 
 After editing this setup, run from the repository root:
 
