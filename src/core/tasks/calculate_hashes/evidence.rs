@@ -14,6 +14,12 @@ pub(crate) enum HashIssueKind {
     Skipped,
 }
 
+impl HashIssueKind {
+    fn blocks_verification(&self) -> bool {
+        *self != Self::Missing
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HashIssue {
     pub(crate) file_path: String,
@@ -107,6 +113,20 @@ impl HashEvidenceState {
             .unwrap_or_default()
     }
 
+    pub(crate) fn blocking_issues_snapshot(&self) -> Vec<HashIssue> {
+        self.inner
+            .lock()
+            .map(|inner| {
+                inner
+                    .issues
+                    .iter()
+                    .filter(|issue| issue.kind.blocks_verification())
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub(crate) fn clear_repaired_missing_files(&self) {
         if let Ok(mut inner) = self.inner.lock() {
             inner
@@ -122,7 +142,7 @@ impl HashEvidenceState {
                 inner
                     .issues
                     .iter()
-                    .any(|issue| issue.kind != HashIssueKind::Missing)
+                    .any(|issue| issue.kind.blocks_verification())
             })
             .unwrap_or(true)
     }
@@ -299,6 +319,28 @@ impl std::fmt::Debug for HashEvidenceState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn integrity_notice_shows_only_verification_blockers() {
+        let state = HashEvidenceState::default();
+        state.record_issue(HashIssue {
+            file_path: "missing.bin".into(),
+            kind: HashIssueKind::Missing,
+            detail: None,
+        });
+        assert!(!state.is_incomplete());
+        assert!(state.blocking_issues_snapshot().is_empty());
+
+        let unreadable = HashIssue {
+            file_path: "unreadable.bin".into(),
+            kind: HashIssueKind::Unreadable,
+            detail: None,
+        };
+        state.record_issue(unreadable.clone());
+        assert!(state.is_incomplete());
+        assert_eq!(state.blocking_issues_snapshot(), vec![unreadable]);
+        assert_eq!(state.issues_snapshot().len(), 2);
+    }
 
     #[tokio::test]
     async fn incomplete_excludes_missing_but_retry_save_requires_revalidated_evidence() {

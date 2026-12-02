@@ -174,6 +174,11 @@ Derived schema 7 adds hash auto-profile validation fields under
 time and throughput, selected-sample throughput, generalization ratio, and
 whether the remaining workload was large enough to validate independently.
 
+Derived schema 9 adds `breakdown.run_metrics.incomplete_pipelines` (the
+`incomplete-*` pipeline outcomes) and `breakdown.run_metrics.failed_syncs`
+(the app's `Repository sync finished: ... success=false` verdicts, which also
+catch a failure that ends before any `Pipeline summary` line).
+
 `delta_patch` is the aggregate O2 action record. `delta_patch_stages` retains
 every `SOL op=delta_patch_stage` record in log order, with the owning `op_id`,
 per-file attempt parent span, unique stage span, stage id, monotonic offsets and

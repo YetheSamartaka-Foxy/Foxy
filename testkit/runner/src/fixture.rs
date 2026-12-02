@@ -252,6 +252,21 @@ pub fn install_config_files(case: &Value, config: &Path) -> Result<()> {
     Ok(())
 }
 
+pub fn seed_window_state(root: &Path, config: &Path, appdata: Option<&Path>) -> Result<()> {
+    let destination = config.join("window_state.json");
+    if fs::symlink_metadata(&destination).is_ok() {
+        return Ok(());
+    }
+    let local = root.join(".local/testkit/window_state.json");
+    let profile = appdata.map(|path| path.join("Foxy/window_state.json"));
+    if let Some(source) = std::iter::once(local)
+        .chain(profile)
+        .find(|path| path.is_file())
+    {
+        fs::copy(source, destination).context("Could not seed the test window state")?;
+    }
+    Ok(())
+}
 fn create_run_folders(case: &Value, run: &Path) -> Result<()> {
     let extra_paths = case["extra_repositories"]
         .as_array()
@@ -371,5 +386,38 @@ mod tests {
             .is_err()
         );
         assert!(!root.path().join("outside.json").exists());
+    }
+
+    #[test]
+    fn gui_window_state_prefers_case_then_local_then_normal_profile() {
+        let root = tempfile::tempdir().unwrap();
+        let appdata = root.path().join("appdata");
+        let profile = appdata.join("Foxy");
+        let local = root.path().join(".local/testkit");
+        let config = root.path().join("run/config");
+        for directory in [&profile, &local, &config] {
+            fs::create_dir_all(directory).unwrap();
+        }
+        let saved = config.join("window_state.json");
+        let normal_state = br#"{"position":[100,80]}"#;
+        let local_state = br#"{"position":[-800,120]}"#;
+        let case_state = br#"{"position":[200,140]}"#;
+        fs::write(profile.join("window_state.json"), normal_state).unwrap();
+
+        seed_window_state(root.path(), &config, Some(&appdata)).unwrap();
+        assert_eq!(fs::read(&saved).unwrap(), normal_state);
+
+        fs::remove_file(&saved).unwrap();
+        fs::write(local.join("window_state.json"), local_state).unwrap();
+        seed_window_state(root.path(), &config, Some(&appdata)).unwrap();
+        assert_eq!(fs::read(&saved).unwrap(), local_state);
+
+        fs::write(&saved, case_state).unwrap();
+        seed_window_state(root.path(), &config, Some(&appdata)).unwrap();
+        assert_eq!(fs::read(&saved).unwrap(), case_state);
+        assert_eq!(
+            fs::read(profile.join("window_state.json")).unwrap(),
+            normal_state
+        );
     }
 }

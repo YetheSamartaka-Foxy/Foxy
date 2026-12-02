@@ -110,10 +110,7 @@ pub fn resolve_steam_launch_command(steam_directory: &str) -> Option<SteamLaunch
 
     #[cfg(target_os = "linux")]
     {
-        if let Some(cmd) = linux_steam_launch_command(steam_directory) {
-            return Some(cmd);
-        }
-        return None;
+        linux_steam_launch_command(steam_directory)
     }
 
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]

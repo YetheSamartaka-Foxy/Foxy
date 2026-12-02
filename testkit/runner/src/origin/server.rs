@@ -30,6 +30,8 @@ pub struct Impairment {
     pub truncate_first_responses: u64,
     pub truncate_after_bytes: usize,
     pub truncate_path_suffix: Option<String>,
+    pub truncate_whole_responses_only: bool,
+    pub corrupt_range_path_suffix: Option<String>,
     pub burst_after_bytes: u64,
     pub burst_first_bps: u64,
     pub burst_second_bps: u64,
@@ -45,6 +47,12 @@ impl Impairment {
                 .and_then(|value| usize::try_from(value).ok())
                 .unwrap_or(0),
             truncate_path_suffix: origin["truncate_path_suffix"].as_str().map(str::to_owned),
+            truncate_whole_responses_only: origin["truncate_whole_responses_only"]
+                .as_bool()
+                .unwrap_or(false),
+            corrupt_range_path_suffix: origin["corrupt_range_path_suffix"]
+                .as_str()
+                .map(str::to_owned),
             burst_after_bytes: origin["burst_after_bytes"].as_u64().unwrap_or(0),
             burst_first_bps: origin["burst_first_bps"].as_u64().unwrap_or(0),
             burst_second_bps: origin["burst_second_bps"].as_u64().unwrap_or(0),
@@ -243,8 +251,10 @@ impl Origin {
             "Origin burst requires all three positive fields"
         );
         ensure!(
-            impairment.burst_after_bytes == 0 || impairment.truncate_first_responses == 0,
-            "Origin burst and truncation cannot share a response"
+            impairment.burst_after_bytes == 0
+                || (impairment.truncate_first_responses == 0
+                    && impairment.corrupt_range_path_suffix.is_none()),
+            "Origin burst cannot share a response with truncation or corruption"
         );
         let root = Arc::new(RwLock::new(root.to_owned()));
         let thread_root = Arc::clone(&root);
@@ -296,7 +306,13 @@ impl Origin {
                                         if impairment.delay_ms > 0 {
                                             tokio::time::sleep(std::time::Duration::from_millis(impairment.delay_ms)).await;
                                         }
-                                        let truncate = impairment.can_truncate(request.method(), request.uri().path());
+                                        let ranged = request.headers().contains_key(hyper::header::RANGE);
+                                        let truncate = (!impairment.truncate_whole_responses_only || !ranged)
+                                            && impairment.can_truncate(request.method(), request.uri().path());
+                                        let corrupt = ranged
+                                            && request.method() == hyper::Method::GET
+                                            && impairment.corrupt_range_path_suffix.as_deref()
+                                                .is_some_and(|suffix| request.uri().path().ends_with(suffix));
                                         let burst = impairment.can_burst(request.method(), request.uri().path());
                                         // ServeDir rejects oversized suffixes; clamp through its own safe HEAD lookup.
                                         if let Some(suffix) = request.headers().get("range").and_then(|v| v.to_str().ok())
@@ -344,13 +360,25 @@ impl Origin {
                                             }.boxed_unsync();
                                             return Ok::<_, std::io::Error>(hyper::Response::from_parts(parts, body));
                                         }
-                                        if !claimed || !response.status().is_success() {
+                                        let corrupt = corrupt && response.status() == hyper::StatusCode::PARTIAL_CONTENT;
+                                        if (!claimed && !corrupt) || !response.status().is_success() {
                                             return Ok::<_, std::io::Error>(
                                                 response.map(BodyExt::boxed_unsync),
                                             );
                                         }
                                         let (parts, body) = response.into_parts();
-                                        let bytes = body.collect().await?.to_bytes();
+                                        let mut bytes = body.collect().await?.to_bytes();
+                                        if corrupt && !bytes.is_empty() {
+                                            let mut altered = bytes.to_vec();
+                                            altered[0] ^= 1;
+                                            bytes = Bytes::from(altered);
+                                        }
+                                        if !claimed {
+                                            let body = http_body_util::Full::new(bytes)
+                                                .map_err(|never| match never {})
+                                                .boxed_unsync();
+                                            return Ok(hyper::Response::from_parts(parts, body));
+                                        }
                                         let sent = impairment
                                             .truncate_after_bytes
                                             .min(bytes.len().saturating_sub(1));
@@ -594,6 +622,30 @@ mod tests {
         assert_eq!(impairment.truncate_first_responses, 1);
         assert_eq!(impairment.truncate_after_bytes, 4);
         assert_eq!(impairment.truncate_path_suffix.as_deref(), Some(".bin"));
+        Ok(())
+    }
+
+    #[test]
+    fn range_corruption_preserves_headers_and_leaves_whole_body_truncation_pending() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        std::fs::write(directory.path().join("bytes.bin"), b"0123456789")?;
+        let impairment = Impairment::from_case(&json!({
+            "corrupt_range_path_suffix": "/bytes.bin",
+            "truncate_first_responses": 1,
+            "truncate_after_bytes": 4,
+            "truncate_whole_responses_only": true
+        }));
+        let origin = Origin::start_impaired(directory.path(), 0, impairment)?;
+        let client = reqwest::blocking::Client::new();
+        let url = format!("{}bytes.bin", origin.url());
+        let response = client.get(&url).header("Range", "bytes=2-5").send()?;
+        assert_eq!(response.status(), reqwest::StatusCode::PARTIAL_CONTENT);
+        assert_eq!(response.headers()["content-range"], "bytes 2-5/10");
+        assert_eq!(response.headers()["content-length"], "4");
+        assert_eq!(response.bytes()?.as_ref(), b"3345");
+        let interrupted = client.get(&url).send();
+        assert!(interrupted.is_err() || interrupted.unwrap().bytes().is_err());
+        assert_eq!(client.get(&url).send()?.bytes()?.as_ref(), b"0123456789");
         Ok(())
     }
 

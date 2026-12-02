@@ -208,7 +208,7 @@ pub(super) async fn calculate_part_hashes(
             let actual_size = meta.len();
             let expected_size = parts
                 .iter()
-                .map(|p| p.remote_start + p.remote_length)
+                .map(|p| p.remote_start.saturating_add(p.remote_length))
                 .max()
                 .unwrap_or(0);
             if expected_size > 0 && actual_size < expected_size {
@@ -410,6 +410,21 @@ pub(super) async fn calculate_part_hashes(
                         length: part.remote_length,
                     });
 
+            if span_source == PartSpanSource::DetectLocalLayout
+                && chosen_span
+                    .start
+                    .checked_add(chosen_span.length)
+                    .is_none_or(|end| end > file_len)
+            {
+                part.local_checksum.clear();
+                part.local_length = 0;
+                part.local_start = 0;
+                if let Some(progress) = &blocking_progress {
+                    progress.mark_parts_done(1, part.remote_length);
+                }
+                continue;
+            }
+
             let total_len = match usize::try_from(chosen_span.length) {
                 Ok(len) => len,
                 Err(_) => {
@@ -528,9 +543,11 @@ pub(super) async fn calculate_part_hashes(
         {
             None
         } else {
-            fingerprint
+            let content_hash = fingerprint
                 .finish()
-                .or_else(|| reader.sampled_fingerprint(&file_path_owned, &file_metadata))
+                .or_else(|| reader.sampled_fingerprint(&file_path_owned, &file_metadata));
+            unreadable |= content_hash.is_none();
+            content_hash
         };
         (
             indexed_parts,
@@ -1146,30 +1163,37 @@ mod tests {
             },
         ];
 
-        let result = calculate_part_hashes(
-            parts,
-            file.path().to_str().unwrap(),
-            Arc::new(Semaphore::new(1)),
-            PartReadOptions {
-                span_source: PartSpanSource::RemoteLayout,
-                game_formats: &[],
-                reader_capacity: HASH_READER_CAPACITY,
-                sequential_scan: false,
-                direct: None,
-            },
-            None,
-            None,
-        )
-        .await;
+        for (span_source, expected_issue) in [
+            (PartSpanSource::DetectLocalLayout, None),
+            (
+                PartSpanSource::RemoteLayout,
+                Some(super::super::evidence::HashIssueKind::Unreadable),
+            ),
+        ] {
+            let result = calculate_part_hashes(
+                parts.clone(),
+                file.path().to_str().unwrap(),
+                Arc::new(Semaphore::new(1)),
+                PartReadOptions {
+                    span_source,
+                    game_formats: &[],
+                    reader_capacity: HASH_READER_CAPACITY,
+                    sequential_scan: false,
+                    direct: None,
+                },
+                None,
+                None,
+            )
+            .await;
 
-        assert_eq!(
-            result.parts[0].local_checksum,
-            "E2FC714C4727EE9395F324CD2E7F331F"
-        );
-        assert_eq!(result.parts[0].local_start, 0);
-        assert_eq!(result.parts[0].local_length, 4);
-        assert!(result.parts[1].local_checksum.is_empty());
-        assert_eq!(result.parts[1].local_length, 0);
+            assert_eq!(result.issue, expected_issue, "{span_source:?}");
+            assert_eq!(result.parts[0].local_checksum, parts[0].remote_checksum);
+            assert_eq!(result.parts[0].local_start, 0);
+            assert_eq!(result.parts[0].local_length, 4);
+            assert!(result.parts[1].local_checksum.is_empty());
+            assert_eq!(result.parts[1].local_length, 0);
+            assert!(result.content_hash.is_some());
+        }
     }
 
     fn progress_with_channel(

@@ -1,4 +1,5 @@
 use anyhow::Result;
+use serde::Serialize;
 use std::path::Path;
 
 use crate::cli::GenerationMode;
@@ -22,6 +23,16 @@ pub fn uses_foxy(mode: GenerationMode) -> bool {
     matches!(mode, GenerationMode::Foxy | GenerationMode::Hybrid)
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct PublishedChecksums {
+    pub checksum: String,
+    #[serde(
+        rename = "compatibilityChecksum",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub compatibility_checksum: Option<String>,
+}
+
 pub fn write_mod_manifests(mods: &[ProcessedMod], dir: &Path, mode: GenerationMode) -> Result<()> {
     if uses_swifty(mode) {
         for m in mods {
@@ -42,28 +53,33 @@ pub fn write_repo_manifests(
     dir: &Path,
     mode: GenerationMode,
     app_update_url: Option<&str>,
-) -> Result<String> {
+) -> Result<PublishedChecksums> {
     let foxy_repo_checksum = uses_foxy(mode).then(|| hash::compute_foxy_repo_checksum(mods));
     if let Some(checksum) = &foxy_repo_checksum {
         srf::write_foxy_addons_json(mods, checksum, dir)?;
     }
 
-    let repo_checksum = match mode {
-        GenerationMode::Foxy => foxy_repo_checksum.expect("foxy checksum computed for FoxyMode"),
-        GenerationMode::Swifty | GenerationMode::Hybrid => hash::compute_repo_checksum(mods),
-    };
+    let compatibility_checksum = uses_swifty(mode).then(|| hash::compute_repo_checksum(mods));
+    let checksum = foxy_repo_checksum
+        .clone()
+        .or_else(|| compatibility_checksum.clone())
+        .expect("every generation mode computes a repository checksum");
+    let repo_checksum = compatibility_checksum.as_deref().unwrap_or(&checksum);
     let effective_app_update_url = app_update_url.or(config.app_update_url.as_deref());
 
     srf::write_repo_json(
         config,
         mods,
-        &repo_checksum,
+        repo_checksum,
         dir,
         mode,
         effective_app_update_url,
     )?;
 
-    Ok(repo_checksum)
+    Ok(PublishedChecksums {
+        checksum,
+        compatibility_checksum: foxy_repo_checksum.and(compatibility_checksum),
+    })
 }
 
 pub fn artifact_lines(mode: GenerationMode) -> Vec<&'static str> {

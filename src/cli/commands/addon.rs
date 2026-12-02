@@ -168,6 +168,7 @@ fn cmd_addon_recalc_hashes(
         progress_output_muted(cli),
         false,
         false,
+        super::WriteTargetApprovals::default(),
     )?;
 
     Ok(CommandSuccess {
@@ -247,6 +248,7 @@ fn cmd_addon_force_redownload(
         progress_output_muted(cli),
         false,
         false,
+        super::WriteTargetApprovals::default(),
     )?;
 
     Ok(CommandSuccess {

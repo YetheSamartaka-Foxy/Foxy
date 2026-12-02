@@ -1247,6 +1247,7 @@ A mod name that appears in several repositories must hash identically in all of 
   "icon": "icon.png",
   "iconChecksum": "<sha1>",
   "spaceChecksum": "<sha1>",
+  "generatedBy": { "version": "1.2.4", "commit": "a1b2c3d" },
   "appUpdateUrl": "https://mods.example.com/foxy/",
   "entries": [
     { "Name": "Modern", "Address": "https://mods.example.com/repos/modern/", "Requiered": true, "Description": "Core modset for regular operations." },
@@ -1262,6 +1263,7 @@ A mod name that appears in several repositories must hash identically in all of 
 | `image`, `imageChecksum` | Banner image path and checksum |
 | `icon`, `iconChecksum` | Icon image path and checksum |
 | `spaceChecksum` | SHA-1 of what clients show for the space, so they can tell when it changed (see below). Optional; older clients ignore it |
+| `generatedBy` | Optional generator stamp with the server CLI's `version` and source `commit` |
 | `appUpdateUrl` | URL of a `foxy-app-updater.json` manifest (fills the client's update source) |
 | `entries[].Name` | Display name for the repository |
 | `entries[].Address` | Full URL of the repository root (where `repo.json` lives) |
@@ -1310,6 +1312,14 @@ foxy-server-backend-cli diff ./old-www ./www --json
 - **`--atomic --yes`** builds in a sibling folder and replaces the whole output only after success. If publishing fails, it tries to restore the old output. It cannot be combined with `--incremental` or a custom pool or keys destination.
 - **`audit-keys`** checks that each PBO has a nearby `.bisign`, that the matching `.bikey` is available (including `--additional-keys`), and that no two different keys share a name. `--strict` fails on findings. It does not verify signatures cryptographically.
 - **`--json`** gives one result object on stdout for every command, with checksums or launch lines on success and a message on error.
+
+### Publication history
+
+`create` and `create-space` write `generatedBy` to the repository and repository-space manifests they produce. The stamp records the server CLI version and the source commit already shown by `--version`. A commit can end in `-dirty` for a local build or be `unknown` when Git metadata was unavailable. An incremental build can reuse addon hashes from an earlier run.
+
+After a successful publish, the CLI appends a JSON line to `.<output-name>.foxy-publish-history.jsonl` next to the output directory. For output `./www`, the log is `./.www.foxy-publish-history.jsonl`. Each record includes the UTC publication time, generator stamp, and published checksums. Keep this file with your server logs. Regenerating the output, including an atomic replacement, leaves its earlier records available. Dry runs leave the history alone.
+
+The `publishedAtUnixMs` field is the UTC time in milliseconds since the Unix epoch. A repository record uses the checksum from the client-facing addon index when available. Hybrid records also carry the SHA-1 from `repo.json` as `compatibilityChecksum`. A space record carries the space checksum and lists the rebuilt repositories' checksums in `repositoryChecksums`. With `--only`, that list covers just the repositories rebuilt in that run.
 
 ---
 
@@ -1493,10 +1503,11 @@ When set, Foxy clients send HTTP Basic Auth headers with every request to this r
 | Field | Description |
 |-------|-------------|
 | `repoName` | Repository display name |
+| `generatedBy` | Optional generator stamp with the server CLI's `version` and source `commit` |
 | `game` | Present only for non-Arma 3 repositories, for example `"reforger"` or `"generic"` |
 | `chunking` | `"content"` when the config uses content chunking (omitted for `fixed`) |
 | `gameBuild` | `{ modName, executable }` for a custom game build (omitted when not configured) |
-| `checksum` | Repository-level checksum (BLAKE3 in FoxyMode, SHA-1 in SwiftyMode) |
+| `checksum` | Repository-level checksum (BLAKE3 in FoxyMode, SHA-1 in SwiftyMode and HybridMode) |
 | `foxyMode` | `"FoxyModeV1"` in FoxyMode and HybridMode |
 | `requiredMods` | Array of `{ modName, checkSum, enabled, clientSide? }` (empty in FoxyMode, MD5 in Swifty/Hybrid) |
 | `optionalMods` | Same shape as `requiredMods` |
@@ -1517,9 +1528,12 @@ When set, Foxy clients send HTTP Basic Auth headers with every request to this r
 |-------|-------------|
 | `version` | `"FoxyModeV1"` |
 | `hashAlgorithm` | `"BLAKE3"` |
+| `generatedBy` | Optional generator stamp with the server CLI's `version` and source `commit` |
 | `checksum` | Repository-level BLAKE3 checksum |
 | `requiredMods` | Array of `{ modName, checkSum, enabled, clientSide? }` with BLAKE3 checksums |
 | `optionalMods` | Same shape as `requiredMods` |
+
+The generator stamp is metadata. Older Foxy clients can use the same manifests, and changing the stamp alone leaves the content and space checksums the same. Foxy uses the repository stamp when available and can use the configured space's stamp if the space manifest lists that repository.
 
 ### foxy_addon.json (per mod, FoxyMode/HybridMode)
 

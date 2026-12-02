@@ -23,10 +23,10 @@ fn platform_config_base_dir() -> PathBuf {
 
     #[cfg(not(target_os = "windows"))]
     {
-        if let Ok(xdg_config_home) = std::env::var("XDG_CONFIG_HOME") {
-            if !xdg_config_home.trim().is_empty() {
-                return PathBuf::from(xdg_config_home);
-            }
+        if let Ok(xdg_config_home) = std::env::var("XDG_CONFIG_HOME")
+            && !xdg_config_home.trim().is_empty()
+        {
+            return PathBuf::from(xdg_config_home);
         }
 
         if let Some(home) = dirs::home_dir() {

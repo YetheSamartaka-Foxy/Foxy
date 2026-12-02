@@ -1,4 +1,4 @@
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Context as _, Result};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -16,6 +16,8 @@ use crate::ui::types::HashAlgorithmPreference;
 pub(crate) struct SharedVersionConflicts {
     pub(crate) blocking: Vec<String>,
     pub(crate) advisory: Vec<String>,
+    pub(crate) stale_repositories: Vec<String>,
+    pub(crate) protected_cleanup_paths: HashSet<String>,
 }
 
 pub(crate) async fn invalidate_conflicting_siblings(
@@ -256,9 +258,6 @@ fn classify_conflicts(
     let mut advisory = HashSet::new();
     for sibling in siblings {
         let checksum = sibling.checksum.trim();
-        if checksum.is_empty() {
-            continue;
-        }
         let sibling_identity = (
             repository_url_match_key(&sibling.repository_url),
             normalize_repository_local_path_identity(&sibling.repository_path),
@@ -269,7 +268,10 @@ fn classify_conflicts(
         let Some(source_checksum) = source_by_path.get(&path_key(&sibling.file_path)) else {
             continue;
         };
-        if source_checksum.eq_ignore_ascii_case(checksum) {
+        if checksum.is_empty() && !strict_members.contains(&sibling_identity) {
+            continue;
+        }
+        if !checksum.is_empty() && source_checksum.eq_ignore_ascii_case(checksum) {
             continue;
         }
         let label = format!("{} (#{})", sibling.repository_name, sibling.repository_id);
@@ -282,6 +284,7 @@ fn classify_conflicts(
     let mut result = SharedVersionConflicts {
         blocking: blocking.into_iter().collect(),
         advisory: advisory.into_iter().collect(),
+        ..SharedVersionConflicts::default()
     };
     result.blocking.sort();
     result.advisory.sort();
@@ -312,9 +315,9 @@ pub(crate) async fn refresh_cleanup_shielding_siblings(
     repo_url: &str,
     strict_members: &[(String, String)],
     cleanup_candidate_paths: &[String],
-) -> Result<()> {
+) -> Result<SharedVersionConflicts> {
     if cleanup_candidate_paths.is_empty() {
-        return Ok(());
+        return Ok(SharedVersionConflicts::default());
     }
     check_shared_version_conflicts_internal(
         context,
@@ -323,8 +326,7 @@ pub(crate) async fn refresh_cleanup_shielding_siblings(
         cleanup_candidate_paths,
         false,
     )
-    .await?;
-    Ok(())
+    .await
 }
 
 async fn check_shared_version_conflicts_internal(
@@ -363,7 +365,9 @@ async fn check_shared_version_conflicts_internal(
         .collect::<HashSet<_>>();
     let strict = strict_member_keys(strict_members);
     let mut siblings = HashMap::new();
+    let mut stale_expectations = Vec::new();
     let mut conflicting_addons = HashMap::<_, HashSet<String>>::new();
+    let mut cleanup_paths_by_sibling = HashMap::<_, HashSet<String>>::new();
     for sibling in before_refresh {
         let key = (
             repository_url_match_key(&sibling.repository_url),
@@ -380,6 +384,13 @@ async fn check_shared_version_conflicts_internal(
                 .or_default()
                 .insert(sibling.addon_name.to_lowercase());
         }
+        if cleanup_keys.contains(&sibling_path_key) {
+            cleanup_paths_by_sibling
+                .entry(key.clone())
+                .or_default()
+                .insert(sibling_path_key);
+        }
+        stale_expectations.push(sibling.clone());
         siblings.entry(key).or_insert(sibling);
     }
     let current_identity = (
@@ -405,6 +416,9 @@ async fn check_shared_version_conflicts_internal(
             )
         });
     }
+    let mut failed_refreshes = HashSet::new();
+    let mut stale_repositories = Vec::new();
+    let mut protected_cleanup_paths = HashSet::new();
     for (identity, (sibling_id, sibling_name, sibling_url, sibling_path, strict_member)) in
         refresh_targets
     {
@@ -434,7 +448,10 @@ async fn check_shared_version_conflicts_internal(
         if let Some(operation_id) = context.operation_id() {
             sibling_context = sibling_context.with_operation_id(operation_id);
         }
-        if !strict_member {
+        if strict_member {
+            sibling_context = sibling_context
+                .with_repository_space_source(context.repository_space_source.clone());
+        } else {
             sibling_context = sibling_context.with_repository_space_shared_path(None);
         }
         let sibling_context = Arc::new(sibling_context);
@@ -448,28 +465,54 @@ async fn check_shared_version_conflicts_internal(
         )
         .await;
         if refreshed.is_none() {
-            if strict_member && check_download_targets {
-                return Err(anyhow!(
-                    "Could not refresh repository-space member {} before checking shared file versions",
-                    sibling_name
-                ));
+            if let Some(paths) = cleanup_paths_by_sibling.get(&identity) {
+                protected_cleanup_paths.extend(paths.iter().cloned());
             }
             log::warn!(
-                "Could not refresh a manually shared repository while checking file-version conflicts"
+                "Could not refresh shared repository {}; using previously accepted overlap metadata as a stale basis",
+                sibling_name
             );
+            stale_repositories.push(sibling_name);
+            failed_refreshes.insert(identity);
         }
     }
+    stale_repositories.sort();
+    stale_repositories.dedup();
     if source_paths.is_empty() {
-        return Ok(SharedVersionConflicts::default());
+        return Ok(SharedVersionConflicts {
+            stale_repositories,
+            protected_cleanup_paths,
+            ..SharedVersionConflicts::default()
+        });
     }
     let after_refresh = overlapping_expectations(&db, current.id as i64, &source_paths).await?;
-    Ok(classify_conflicts(
+    let mut effective_expectations = after_refresh
+        .into_iter()
+        .filter(|sibling| {
+            let identity = (
+                repository_url_match_key(&sibling.repository_url),
+                normalize_repository_local_path_identity(&sibling.repository_path),
+            );
+            !failed_refreshes.contains(&identity)
+        })
+        .collect::<Vec<_>>();
+    effective_expectations.extend(stale_expectations.into_iter().filter(|sibling| {
+        let identity = (
+            repository_url_match_key(&sibling.repository_url),
+            normalize_repository_local_path_identity(&sibling.repository_path),
+        );
+        failed_refreshes.contains(&identity)
+    }));
+    let mut conflicts = classify_conflicts(
         &source,
-        &after_refresh,
+        &effective_expectations,
         &current.remote_url,
         &current.local_path,
         &strict,
-    ))
+    );
+    conflicts.stale_repositories = stale_repositories;
+    conflicts.protected_cleanup_paths = protected_cleanup_paths;
+    Ok(conflicts)
 }
 
 #[cfg(test)]
@@ -478,7 +521,10 @@ mod refresh_tests;
 #[cfg(test)]
 mod tests {
     use super::invalidate_conflicting_siblings;
-    use super::{classify_conflicts, overlapping_expectations, source_download_expectations};
+    use super::{
+        SharedVersionConflicts, classify_conflicts, overlapping_expectations,
+        source_download_expectations,
+    };
     use crate::core::db::{FoxyDb, params};
     use crate::core::models::context::FoxyContext;
     use crate::core::models::repository::normalize_repository_local_path_identity;
@@ -751,6 +797,19 @@ mod tests {
         );
         assert!(advisory.blocking.is_empty());
         assert_eq!(advisory.advisory, vec!["RepoBeta (#2)"]);
+
+        let mut unknown_manual = siblings.clone();
+        unknown_manual[0].checksum.clear();
+        assert_eq!(
+            classify_conflicts(
+                &source,
+                &unknown_manual,
+                "https://alpha.example.invalid/",
+                "R:/Mods/RepoAlpha",
+                &HashSet::new(),
+            ),
+            SharedVersionConflicts::default()
+        );
 
         let mut same_version = siblings.clone();
         same_version[0].checksum = source[0].1.clone();

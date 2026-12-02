@@ -3,16 +3,66 @@ use crate::core::models::context::FoxyContext;
 use crate::core::models::repository::load_repository_by_remote_url;
 use crate::core::tasks::init_database::read_chunk_ids;
 use anyhow::{Context, bail};
+use log::warn;
 use std::collections::HashSet;
 use std::sync::Arc;
+
+const MISMATCH_SAMPLE_LIMIT: usize = 8;
+
+/// Downloaded files that do not prove they hold the server's bytes.
+#[derive(Debug, Default)]
+pub(super) struct DownloadedFileCheck {
+    /// In this repository, but the local checksum is empty or differs.
+    pub(super) mismatched: Vec<u64>,
+    /// No longer part of this repository instance.
+    pub(super) absent: Vec<u64>,
+    mismatch_samples: Vec<String>,
+}
+
+impl DownloadedFileCheck {
+    pub(super) fn is_clean(&self) -> bool {
+        self.mismatched.is_empty() && self.absent.is_empty()
+    }
+
+    fn into_result(self) -> anyhow::Result<()> {
+        if self.is_clean() {
+            return Ok(());
+        }
+        let absent_count = self.absent.len();
+        let mismatch_count = self.mismatched.len();
+        let absent_samples = self
+            .absent
+            .iter()
+            .take(MISMATCH_SAMPLE_LIMIT)
+            .collect::<Vec<_>>();
+        warn!(
+            "Downloaded-file verification evidence: mismatched={mismatch_count} absent={absent_count} mismatch_samples=[{}] absent_file_ids={absent_samples:?}",
+            self.mismatch_samples.join("; ")
+        );
+        bail!(
+            "Downloaded-file verification failed: {absent_count} requested file(s) are missing from this repository and {mismatch_count} file(s) have empty or mismatched checksums. Refresh repository metadata and retry the update."
+        );
+    }
+}
 
 pub(super) async fn verify_downloaded_files(
     context: Arc<FoxyContext>,
     repository_url: &str,
     file_ids: &HashSet<u64>,
 ) -> anyhow::Result<()> {
+    check_downloaded_files(context, repository_url, file_ids)
+        .await?
+        .into_result()
+}
+
+pub(super) async fn check_downloaded_files(
+    context: Arc<FoxyContext>,
+    repository_url: &str,
+    file_ids: &HashSet<u64>,
+) -> anyhow::Result<DownloadedFileCheck> {
+    let mut check = DownloadedFileCheck::default();
     if file_ids.is_empty() {
-        return Ok(());
+        return Ok(check);
     }
 
     let repository = load_repository_by_remote_url(context.clone(), repository_url)
@@ -24,7 +74,6 @@ pub(super) async fn verify_downloaded_files(
     requested_ids.sort_unstable();
 
     let mut verified_ids = HashSet::with_capacity(requested_ids.len());
-    let mut mismatch_count = 0usize;
     for chunk in requested_ids.chunks(read_chunk_ids()) {
         let ids = chunk
             .iter()
@@ -38,7 +87,7 @@ pub(super) async fn verify_downloaded_files(
             .collect::<Vec<_>>()
             .join(", ");
         let sql = format!(
-            "SELECT DISTINCT f.id, f.local_checksum, f.remote_checksum \
+            "SELECT DISTINCT f.id, f.name, f.local_checksum, f.remote_checksum \
              FROM repository_addons ra \
              JOIN addon_files af ON af.addon_id = ra.addon_id \
              JOIN files f ON f.id = af.file_id \
@@ -73,22 +122,28 @@ pub(super) async fn verify_downloaded_files(
                 || remote.trim().is_empty()
                 || !local.trim().eq_ignore_ascii_case(remote.trim())
             {
-                mismatch_count += 1;
+                check.mismatched.push(id);
+                if check.mismatch_samples.len() < MISMATCH_SAMPLE_LIMIT {
+                    let name = row
+                        .get_opt_string("name")
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default();
+                    check.mismatch_samples.push(format!(
+                        "file_id={id} name={name:?} local_empty={} remote_empty={}",
+                        local.trim().is_empty(),
+                        remote.trim().is_empty()
+                    ));
+                }
             }
         }
     }
 
-    let absent_count = requested_ids
-        .iter()
+    check.absent = requested_ids
+        .into_iter()
         .filter(|id| !verified_ids.contains(id))
-        .count();
-    if absent_count > 0 || mismatch_count > 0 {
-        bail!(
-            "Downloaded-file verification failed: {absent_count} requested file(s) are missing from this repository and {mismatch_count} file(s) have empty or mismatched checksums. Refresh repository metadata and retry the update."
-        );
-    }
-
-    Ok(())
+        .collect();
+    Ok(check)
 }
 
 #[cfg(test)]

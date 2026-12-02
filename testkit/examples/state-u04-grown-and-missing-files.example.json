@@ -1,0 +1,84 @@
+{
+  "id": "state-u04-grown-and-missing-files-ssd",
+  "kind": "perf",
+  "description": "A large server republish over an install that is already damaged: every PBO entry grows, each addon publishes new files (as renamed signatures do), and locally two files are missing and three are truncated, then the database entries are rebuilt as after an upgrade from an older Foxy. Refresh must offer the update instead of withholding an incomplete diff, a full integrity check must finish complete rather than incomplete, and one Download must repair everything. Guards the 1.2.3 reports where missing and shorter files made Refresh fail its cleanup preflight and the integrity check end incomplete.",
+  "build": "release",
+  "harness": "gui",
+  "timeout_s": 900,
+  "origin": {
+    "root": "${RUN_DIR}/origin-v1",
+    "port": 18304,
+    "synthetic": [
+      { "root": "${RUN_DIR}/origin-v1", "seed": 20261136, "mods": 3, "files_per_mod": 6, "file_bytes": 131072, "pbo_entries": 24, "entry_bytes": 4096, "mod_seeds": [7201, 7202, 7203] },
+      { "root": "${RUN_DIR}/origin-v2", "seed": 20261137, "mods": 3, "files_per_mod": 9, "file_bytes": 196608, "pbo_entries": 24, "entry_bytes": 6144, "mod_seeds": [7211, 7212, 7213] }
+    ]
+  },
+  "repository": {
+    "name": "RepoAlpha",
+    "address": "http://127.0.0.1:18304/",
+    "path": "${RUN_DIR}/repo-alpha",
+    "space_id": null
+  },
+  "operations": [
+    { "op": "download", "label": "seed-v1", "setup_once": true, "wait_timeout_s": 180 },
+    { "op": "mutate", "profile": "delete", "seed": 7221, "files": 2 },
+    { "op": "mutate", "profile": "tail-truncate", "seed": 7222, "files": 3, "bytes": 16 },
+    { "op": "origin-switch", "root": "${RUN_DIR}/origin-v2" },
+    { "op": "wipe-db", "label": "rebuild-after-app-upgrade", "wait_timeout_s": 120 },
+    {
+      "op": "remote-refresh",
+      "label": "refresh-offers-damaged-install-update",
+      "wait_timeout_s": 180,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 }
+      ]
+    },
+    { "op": "assert-pending-update-count", "minimum": 3, "maximum": 3, "addons": ["@synthetic_000", "@synthetic_001", "@synthetic_002"] },
+    {
+      "op": "recheck-integrity",
+      "label": "integrity-check-completes",
+      "wait_timeout_s": 240,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 }
+      ]
+    },
+    { "op": "assert-pending-update-count", "minimum": 3, "maximum": 3, "addons": ["@synthetic_000", "@synthetic_001", "@synthetic_002"] },
+    {
+      "op": "download",
+      "label": "first-click-repairs-everything",
+      "wait_timeout_s": 300,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 },
+        { "path": "summary.files_updated", "min": 27 }
+      ]
+    },
+    {
+      "op": "quick-check",
+      "label": "clean-after-repair",
+      "keep_hash_record": true,
+      "wait_timeout_s": 120,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 }
+      ]
+    },
+    { "op": "assert-pending-update-count", "minimum": 0, "maximum": 0 }
+  ],
+  "repetitions": 1,
+  "warmup": false,
+  "guards": {
+    "require_storage_class": "ssd",
+    "require_no_other_foxy": true,
+    "require_clean_worktree": false,
+    "fail_on_db_wipe": true,
+    "max_run_gb": 1,
+    "oracle_command": ["${REPO_ROOT}/target/release/foxy-testkit-oracle.exe", "--repository-path", "${REPOSITORY_PATH}"]
+  }
+}

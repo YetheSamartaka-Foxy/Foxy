@@ -1,5 +1,5 @@
 use super::{
-    AppState, CommandError, CommandSuccess, ensure_backend_ready,
+    AppState, CommandError, CommandSuccess, WriteTargetApprovals, ensure_backend_ready,
     ensure_remote_reachable_before_destructive, find_repository_index, progress_output_muted,
     run_repository_sync,
 };
@@ -205,6 +205,10 @@ pub fn cmd_repo_sync(cli: &CliArgs, args: RepoSyncArgs) -> Result<CommandSuccess
         progress_output_muted(cli),
         cli.dry_run,
         false,
+        WriteTargetApprovals {
+            linked: args.approve_linked_targets,
+            storage_change: args.approve_storage_change,
+        },
     )?;
     if !cli.dry_run {
         refresh_game_build(idx)?;
@@ -302,6 +306,10 @@ fn cmd_repo_force_redownload(
         progress_output_muted(cli),
         false,
         true,
+        WriteTargetApprovals {
+            linked: args.approve_linked_targets,
+            storage_change: args.approve_storage_change,
+        },
     )?;
 
     Ok(CommandSuccess {

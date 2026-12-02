@@ -359,6 +359,7 @@ fn spawn_stage(
         operation_id: api::next_operation_id("content-worker"),
         prepare_download_plan: false,
         repository_space_shared_path: None,
+        repository_space_source: None,
         repository_space_members: Vec::new(),
         auto_backup_directory: None,
         backup_local_drift: false,

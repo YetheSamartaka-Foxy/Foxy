@@ -21,7 +21,7 @@ use super::hashing::{
 use super::remote_recovery::invalidate_remote_graph;
 use super::shared_conflicts;
 use super::summary::{PipelineSummary, StageEntry};
-use super::verification::verify_downloaded_files;
+use super::verification::{check_downloaded_files, verify_downloaded_files};
 use crate::core::api::FileDiffKind;
 use crate::core::db::{DbValue, FoxyDb, params};
 use crate::core::models::download_target_file::{
@@ -598,6 +598,43 @@ async fn settle_incremental_hash_worker<T>(worker: tokio::task::JoinHandle<T>, r
     }
 }
 
+/// Roll the downloaded files' checksums up and prove each one holds the server's bytes.
+async fn finalize_and_verify_downloads(
+    context: &Arc<FoxyContext>,
+    repository_url: &str,
+    hash_context: &mut Option<RepositoryHashContext>,
+    hash_work_performed: bool,
+    download_file_ids: &HashSet<u64>,
+) -> anyhow::Result<()> {
+    let finalized = if context.hash_evidence.is_incomplete() {
+        false
+    } else if !hash_work_performed {
+        info!(
+            "Skipping repository hash finalization for repo={} because all requested files were already verified",
+            repository_url
+        );
+        true
+    } else if let Some(hash_context) = hash_context.as_mut() {
+        let db = context.db();
+        finalize_repository_hashes_from_tree(&db, &mut hash_context.tree, repository_url).await
+    } else {
+        finalize_repository_hashes_from_mods(context.clone(), repository_url).await
+    };
+    if !finalized {
+        warn!(
+            "Failed to finalize repository hash rollup for repo={}",
+            repository_url
+        );
+    }
+    if finalized && !context.hash_evidence.is_incomplete() {
+        verify_downloaded_files(context.clone(), repository_url, download_file_ids).await
+    } else {
+        Err(anyhow::anyhow!(
+            "Failed to finalize downloaded-file checksums"
+        ))
+    }
+}
+
 /// Rollback restores old bytes, so discard any baseline recorded from the promoted file.
 async fn forget_reverted_hashes(context: Arc<FoxyContext>, file_ids: &HashSet<u64>, reason: &str) {
     match invalidate_local_hash_baseline(context, file_ids).await {
@@ -1159,7 +1196,6 @@ async fn resolve_cleanup_and_shared_conflicts_inner(
             &cleanup_candidate_paths,
         )
         .await
-        .map(|()| shared_conflicts::SharedVersionConflicts::default())
     }
     .map_err(|err| {
         (
@@ -1176,13 +1212,23 @@ async fn resolve_cleanup_and_shared_conflicts_inner(
             "failed-shared-version-conflict",
         ));
     }
-    let unexpected_by_mod = collect_unexpected_files_for_repo_mods(
+    let mut unexpected_by_mod = collect_unexpected_files_for_repo_mods(
         context.clone(),
         repo_url,
         cleanup_mod_names,
         Some(mod_enabled_overrides),
     )
     .await;
+    if !conflicts.protected_cleanup_paths.is_empty() {
+        unexpected_by_mod.retain(|_, paths| {
+            paths.retain(|path| {
+                !conflicts
+                    .protected_cleanup_paths
+                    .contains(&crate::core::utils::content_hash::normalize_path(path))
+            });
+            !paths.is_empty()
+        });
+    }
     if context.hash_evidence.is_incomplete() {
         return Err((
             "Verification is incomplete. Resolve the reported files or retry saving the result."
@@ -1324,6 +1370,18 @@ async fn try_settle_empty_queue_clean(
         None,
     )
     .await;
+    if context.hash_evidence.is_incomplete() {
+        summary.log_table("failed-incomplete-verification");
+        send_progress_event(
+            progress_tx,
+            ProgressEvent::Failed(
+                "Verification is incomplete. Resolve the reported files or retry saving the result."
+                    .into(),
+            ),
+            operation_id,
+        );
+        return true;
+    }
     if force_redownload || settled.iter().any(|m| m.needs_update) {
         return false;
     }
@@ -1346,6 +1404,121 @@ async fn try_settle_empty_queue_clean(
     summary.log_table("early-exit-clean");
     send_progress_event(progress_tx, ProgressEvent::Finished, operation_id);
     true
+}
+
+#[derive(Clone, Copy)]
+enum PipelineRetry {
+    EmptyQueue,
+    Verification,
+}
+
+#[derive(Default)]
+struct PipelineRetries {
+    rebuilt_queue: bool,
+    retried_verification: bool,
+    next: Option<PipelineRetry>,
+}
+
+impl PipelineRetries {
+    fn request(&mut self, reason: PipelineRetry) -> bool {
+        let used = match reason {
+            PipelineRetry::EmptyQueue => &mut self.rebuilt_queue,
+            PipelineRetry::Verification => &mut self.retried_verification,
+        };
+        if *used {
+            return false;
+        }
+        *used = true;
+        self.next = Some(reason);
+        true
+    }
+}
+
+/// The planner produced no queue although addons still report updates. Queue
+/// the pending addons' files for a whole-file download instead of failing.
+/// Returns `true` when the update continues with the fallback queue.
+#[allow(clippy::too_many_arguments)]
+async fn fall_back_from_empty_queue(
+    context: &Arc<FoxyContext>,
+    normalized_repo_url: &str,
+    mods: &[ModDiffSummary],
+    write_roots: Option<&[PathBuf]>,
+    download_file_ids: &mut HashSet<u64>,
+    download_mod_ids: &mut HashSet<u64>,
+    progress_tx: &Sender<ProgressEvent>,
+    operation_id: &str,
+    overall_start: std::time::Instant,
+    summary: &mut PipelineSummary,
+    retries: &mut PipelineRetries,
+) -> bool {
+    let pending_mods = mods.iter().filter(|m| m.needs_update).count();
+    match super::queue_fallback::queue_pending_addons(
+        context,
+        normalized_repo_url,
+        mods,
+        write_roots,
+    )
+    .await
+    {
+        super::queue_fallback::PendingFallback::Queued(queue) => {
+            warn!(
+                "Download queue was empty for repo={} despite {} pending addon updates; queued {} files of those addons for a whole-file download",
+                normalized_repo_url,
+                pending_mods,
+                queue.file_ids.len()
+            );
+            summary.push(
+                StageEntry::new("empty_queue_fallback", overall_start.elapsed())
+                    .with("files", queue.file_ids.len()),
+            );
+            download_file_ids.extend(queue.file_ids);
+            download_mod_ids.extend(queue.mod_ids);
+            true
+        }
+        super::queue_fallback::PendingFallback::DeletionOnly(addons) => {
+            warn!(
+                "Pending removals for repo={} were not approved for cleanup in this update and stay pending: addons={:?}",
+                normalized_repo_url, addons
+            );
+            summary.push(StageEntry::new(
+                "download_skip_unapproved_cleanup",
+                overall_start.elapsed(),
+            ));
+            summary.log_table("completed-cleanup-skipped");
+            send_progress_event(progress_tx, ProgressEvent::Finished, operation_id);
+            false
+        }
+        super::queue_fallback::PendingFallback::Nothing => {
+            match invalidate_remote_graph(context.clone(), normalized_repo_url).await {
+                Ok(()) if retries.request(PipelineRetry::EmptyQueue) => {
+                    warn!(
+                        "Download queue was empty for {pending_mods} pending addon updates; rebuilding repository metadata during this update"
+                    );
+                    summary.log_table("retrying-empty-queue");
+                    send_progress_event(
+                        progress_tx,
+                        ProgressEvent::Stage {
+                            label: "Rebuilding repository metadata for the download".into(),
+                            percent: 0.0,
+                        },
+                        operation_id,
+                    );
+                    return false;
+                }
+                Ok(()) => {}
+                Err(err) => {
+                    warn!("Could not invalidate metadata after an empty download queue: {err}");
+                }
+            }
+            let message = format!(
+                "Could not build a download queue for {pending_mods} pending addon updates. Check the repository connection and refresh its metadata before retrying."
+            );
+            error!("{}", message);
+            summary.log_table("failed-empty-queue");
+            send_progress_event(progress_tx, ProgressEvent::Failed(message), operation_id);
+            false
+        }
+    }
 }
 
 async fn clear_local_state_for_removed_paths(
@@ -1511,13 +1684,13 @@ async fn run_repository_pipeline(
     progress_tx: Sender<ProgressEvent>,
     mode: SyncMode,
     options: RepositorySyncOptions,
-    retry_control: (&std::sync::atomic::AtomicBool, bool),
+    retries: &mut PipelineRetries,
 ) {
-    let (verification_retry, allow_verification_retry) = retry_control;
     let RepositorySyncOptions {
         operation_id,
         prepare_download_plan,
         repository_space_shared_path,
+        repository_space_source,
         repository_space_members,
         auto_backup_directory,
         backup_local_drift,
@@ -1625,6 +1798,7 @@ async fn run_repository_pipeline(
             .with_force_full_downloads(mode == SyncMode::Download && force_full_downloads)
             .with_target_local_path(local_path.clone())
             .with_repository_space_shared_path(repository_space_shared_path.clone())
+            .with_repository_space_source(repository_space_source)
             .with_operation_id(operation_id.as_str())
             .with_hash_cancel_rx(cancel_rx.clone())
             .with_verified_hash_record(VerifiedHashRecordUse::for_active_space(
@@ -3521,15 +3695,23 @@ async fn run_repository_pipeline(
             {
                 return;
             }
-            let pending_mods = mods.iter().filter(|m| m.needs_update).count();
-            let message = format!(
-                "Unable to build a download queue for repo {} despite {} pending addon updates (possible undeletable unexpected local files)",
-                normalized_repo_url, pending_mods
-            );
-            error!("{}", message);
-            summary.log_table("failed-empty-queue");
-            emit_progress!(ProgressEvent::Failed(message));
-            return;
+            if !fall_back_from_empty_queue(
+                &context,
+                &normalized_repo_url,
+                &mods,
+                None,
+                &mut download_file_ids,
+                &mut download_mod_ids,
+                &progress_tx,
+                &operation_id,
+                overall_start,
+                &mut summary,
+                retries,
+            )
+            .await
+            {
+                return;
+            }
         }
 
         if prepare_download_plan {
@@ -3574,6 +3756,7 @@ async fn run_repository_pipeline(
     }
 
     if context.hash_evidence.is_incomplete() {
+        summary.log_table("failed-incomplete-verification");
         emit_progress!(ProgressEvent::Failed(
             "Verification is incomplete. Resolve the reported files or retry saving the result."
                 .into()
@@ -3589,6 +3772,7 @@ async fn run_repository_pipeline(
     {
         Ok(roots) => roots,
         Err(message) => {
+            summary.log_table("failed-write-roots");
             emit_progress!(ProgressEvent::Failed(message));
             return;
         }
@@ -3628,20 +3812,101 @@ async fn run_repository_pipeline(
     };
     context.pin_hash_targets(write_targets.clone());
 
-    let mut shared_version_advisory = false;
-    let resolved_cleanup = match resolve_cleanup_and_shared_conflicts(
-        context.clone(),
-        &normalized_repo_url,
-        &repository_space_members,
-        &cleanup_mod_names,
-        &mod_enabled_overrides,
-    )
-    .await
-    {
-        Ok(resolved) => resolved,
-        Err((message, table_tag)) => {
-            summary.log_table(table_tag);
-            emit_progress!(ProgressEvent::Failed(message));
+    let configured_rollback_root = rollback_temp_directory
+        .as_deref()
+        .filter(|path| !path.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(app_paths::foxy_data_dir);
+    let rollback_roots = UpdateRollbackSession::rollback_roots(&configured_rollback_root);
+    let recovery_targets = write_targets.recovery_targets();
+    let mut redownload_paths = Vec::new();
+    for root in &rollback_roots {
+        match UpdateRollbackSession::cleanup_stale_sessions_for_targets(
+            root,
+            &recovery_targets,
+            Some(&progress_tx),
+            false,
+        )
+        .await
+        {
+            Ok(outcome) => redownload_paths.extend(outcome.redownload_paths),
+            Err(err) => {
+                warn!("Could not finish interrupted update recovery before downloading: {err}")
+            }
+        }
+    }
+    let mut recovered_redownloads = 0usize;
+    if !redownload_paths.is_empty() {
+        let requeued = super::queue_fallback::queue_whole_files_at_paths(
+            &context,
+            &normalized_repo_url,
+            &redownload_paths,
+            &write_roots,
+        )
+        .await;
+        recovered_redownloads = requeued.file_ids.len();
+        info!(
+            "Queued {recovered_redownloads} files for a whole-file download after interrupted update recovery"
+        );
+        download_file_ids.extend(requeued.file_ids);
+        download_mod_ids.extend(requeued.mod_ids);
+    }
+    let mut stale_repositories = std::collections::BTreeSet::new();
+    let resolved_cleanup = loop {
+        let resolved = match resolve_cleanup_and_shared_conflicts(
+            context.clone(),
+            &normalized_repo_url,
+            &repository_space_members,
+            &cleanup_mod_names,
+            &mod_enabled_overrides,
+        )
+        .await
+        {
+            Ok(resolved) => resolved,
+            Err((message, table_tag)) => {
+                summary.log_table(table_tag);
+                emit_progress!(ProgressEvent::Failed(message));
+                return;
+            }
+        };
+        let previous_count = stale_repositories.len();
+        stale_repositories.extend(resolved.conflicts.stale_repositories.iter().cloned());
+        if stale_repositories.len() != previous_count {
+            emit_progress!(ProgressEvent::UpdateNotice(
+                UpdateNotice::StaleSharedMetadata {
+                    repositories: stale_repositories.iter().cloned().collect()
+                }
+            ));
+        }
+        if !download_file_ids.is_empty() || !resolved.unexpected_by_mod.is_empty() {
+            break resolved;
+        }
+        if try_settle_empty_queue_clean(
+            &context,
+            &normalized_repo_url,
+            &mod_enabled_overrides,
+            &progress_tx,
+            &operation_id,
+            force_redownload,
+            overall_start,
+            &mut summary,
+        )
+        .await
+            || !fall_back_from_empty_queue(
+                &context,
+                &normalized_repo_url,
+                &mods,
+                Some(&write_roots),
+                &mut download_file_ids,
+                &mut download_mod_ids,
+                &progress_tx,
+                &operation_id,
+                overall_start,
+                &mut summary,
+                retries,
+            )
+            .await
+        {
             return;
         }
     };
@@ -3658,36 +3923,11 @@ async fn run_repository_pipeline(
             files: unexpected_by_mod.values().flatten().cloned().collect()
         });
     }
-    if !resolved_cleanup.conflicts.advisory.is_empty() {
-        shared_version_advisory = true;
+    let shared_version_advisory = !resolved_cleanup.conflicts.advisory.is_empty();
+    if shared_version_advisory {
         emit_progress!(ProgressEvent::SharedVersionWarning {
             repositories: resolved_cleanup.conflicts.advisory
         });
-    }
-    if download_file_ids.is_empty() && unexpected_by_mod.values().all(Vec::is_empty) {
-        if try_settle_empty_queue_clean(
-            &context,
-            &normalized_repo_url,
-            &mod_enabled_overrides,
-            &progress_tx,
-            &operation_id,
-            force_redownload,
-            overall_start,
-            &mut summary,
-        )
-        .await
-        {
-            return;
-        }
-        let pending_mods = mods.iter().filter(|m| m.needs_update).count();
-        let message = format!(
-            "Unable to build a download queue for repo {} despite {} pending addon updates (possible undeletable unexpected local files)",
-            normalized_repo_url, pending_mods
-        );
-        error!("{}", message);
-        summary.log_table("failed-empty-queue");
-        emit_progress!(ProgressEvent::Failed(message));
-        return;
     }
     if let Some(backup_root) = auto_backup_directory
         .as_deref()
@@ -3723,46 +3963,37 @@ async fn run_repository_pipeline(
     let mut addon_hash_metrics: Vec<AddonHashMetrics> = Vec::new();
     let mut hash_phase_timings = HashPhaseTimings::default();
     let mut hash_tree_loads = 0usize;
-    let rollback_root = rollback_temp_directory
-        .as_deref()
-        .filter(|path| !path.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(app_paths::foxy_data_dir);
-    let recovery_targets = write_targets.recovery_targets();
-    if let Err(err) = UpdateRollbackSession::cleanup_stale_sessions_for_targets(
-        &rollback_root,
-        &recovery_targets,
-        Some(&progress_tx),
-        false,
-    )
-    .await
-    {
-        warn!(
-            "Rollback stale-session cleanup failed for repo={}: {}",
-            normalized_repo_url, err
+    let mut rollback_session = None;
+    let mut rollback_prepare_error = None;
+    for root in &rollback_roots {
+        match UpdateRollbackSession::new_for_instance(root, &normalized_repo_url, &local_path).await
+        {
+            Ok(session) => {
+                if rollback_prepare_error.is_some() {
+                    warn!(
+                        "Update recovery records for repo={} use the default data folder because the configured temporary folder is not writable",
+                        normalized_repo_url
+                    );
+                }
+                rollback_session = Some(Arc::new(Mutex::new(session)));
+                break;
+            }
+            Err(err) => rollback_prepare_error = Some(err),
+        }
+    }
+    if rollback_session.is_none() {
+        let message = format!(
+            "Failed to prepare update rollback: {}",
+            rollback_prepare_error
+                .map(|err| err.to_string())
+                .unwrap_or_default()
         );
-        summary.log_table("failed-prior-recovery");
-        emit_progress!(ProgressEvent::Failed(format!(
-            "Previous update recovery is incomplete: {err}"
-        )));
+        error!("{}", message);
+        summary.log_table("failed-rollback-prepare");
+        emit_progress!(ProgressEvent::Failed(message));
         return;
     }
-    let rollback_session = match UpdateRollbackSession::new_for_instance(
-        &rollback_root,
-        &normalized_repo_url,
-        &local_path,
-    )
-    .await
-    {
-        Ok(session) => Some(Arc::new(Mutex::new(session))),
-        Err(err) => {
-            let message = format!("Failed to prepare update rollback: {}", err);
-            error!("{}", message);
-            summary.log_table("failed-rollback-prepare");
-            emit_progress!(ProgressEvent::Failed(message));
-            return;
-        }
-    };
+    let mut skipped_cleanup: HashSet<String> = HashSet::new();
     if let Some(session) = rollback_session.as_ref() {
         for path in unexpected_by_mod.values().flatten() {
             if *cancel_rx.borrow() {
@@ -3776,29 +4007,40 @@ async fn run_repository_pipeline(
                 return;
             }
             let mut rollback = session.lock().await;
+            // A file that cannot be removed stays in place and pending; it never
+            // stops the rest of the update.
             let pinned_path = match write_targets.resolve(Path::new(path)) {
                 Ok(path) => path,
                 Err(message) => {
-                    let _ = rollback.restore_all(Some(progress_tx.clone())).await;
-                    emit_progress!(ProgressEvent::Failed(message));
-                    return;
+                    warn!(
+                        "Leaving an unexpected file outside the update targets in place: {message}"
+                    );
+                    skipped_cleanup.insert(path.clone());
+                    continue;
                 }
             };
             if let Err(error) = rollback.remove_file(0, &pinned_path).await {
-                let restore = rollback.restore_all(Some(progress_tx.clone())).await;
-                emit_progress!(ProgressEvent::Failed(format!(
-                    "Unexpected-file cleanup failed: {error}; rollback: {restore:?}"
-                )));
-                return;
+                warn!("Could not remove an unexpected local file; it stays in place: {error}");
+                if let Err(restore) = rollback.restore_entry(0, &pinned_path).await {
+                    warn!("Could not put back a partially removed unexpected file: {restore}");
+                }
+                skipped_cleanup.insert(path.clone());
             }
         }
     }
+    if !skipped_cleanup.is_empty() {
+        for paths in unexpected_by_mod.values_mut() {
+            paths.retain(|path| !skipped_cleanup.contains(path));
+        }
+        unexpected_by_mod.retain(|_, paths| !paths.is_empty());
+        warn!(
+            "Skipped removing {} unexpected local files for repo={}; they stay pending for a later update",
+            skipped_cleanup.len(),
+            normalized_repo_url
+        );
+    }
     let mut cancel_watch = cancel_rx.clone();
-    let allowed_ids_for_download = if download_file_ids.is_empty() {
-        None
-    } else {
-        Some(download_file_ids.clone())
-    };
+    let allowed_ids_for_download = Some(download_file_ids.clone());
     let estimated_download_bytes =
         estimate_download_queue_bytes(context.clone(), &download_file_ids).await;
     let mut auto_rebenchmark_schedule = AutoRebenchmarkSchedule::new(estimated_download_bytes);
@@ -4079,6 +4321,7 @@ async fn run_repository_pipeline(
         operation_id.clone(),
         telemetry_epoch.clone(),
         Some(write_targets.clone()),
+        crate::core::tasks::download_files::DownloadTransfer::Standard,
     ));
     let mut cancelled_during_download = false;
     let download_result = loop {
@@ -4364,37 +4607,127 @@ async fn run_repository_pipeline(
     }
     let hash_work_performed =
         incremental_hash_tree_context.is_some() || !addon_hash_metrics.is_empty();
-    let finalized_hashes = if context.hash_evidence.is_incomplete() {
-        false
-    } else if !hash_work_performed {
-        info!(
-            "Skipping repository hash finalization for repo={} because all requested files were already verified",
-            normalized_repo_url
-        );
-        true
-    } else if let Some(hash_context) = incremental_hash_tree_context.as_mut() {
-        let db = context.db();
-        finalize_repository_hashes_from_tree(&db, &mut hash_context.tree, &normalized_repo_url)
-            .await
-    } else {
-        finalize_repository_hashes_from_mods(context.clone(), &normalized_repo_url).await
-    };
-    if !finalized_hashes {
+    let mut verification = finalize_and_verify_downloads(
+        &context,
+        &normalized_repo_url,
+        &mut incremental_hash_tree_context,
+        hash_work_performed,
+        &download_file_ids,
+    )
+    .await;
+    // Before rolling back, transfer only the failing files again, each rung
+    // changing what the previous transfer relied on.
+    for transfer in super::verification_repair::REPAIR_LADDER {
+        if verification.is_ok() || *cancel_rx.borrow() || context.hash_evidence.is_incomplete() {
+            break;
+        }
+        let check =
+            match check_downloaded_files(context.clone(), &normalized_repo_url, &download_file_ids)
+                .await
+            {
+                Ok(check) => check,
+                Err(err) => {
+                    warn!("Could not list the downloaded files that failed verification: {err}");
+                    break;
+                }
+            };
+        if check.mismatched.is_empty() || !check.absent.is_empty() {
+            break;
+        }
+        let mismatched: HashSet<u64> = check.mismatched.iter().copied().collect();
+        let repairable = match super::verification_repair::reset_for_whole_file_download(
+            &context,
+            &mismatched,
+            write_targets.clone(),
+        )
+        .await
+        {
+            Ok(ids) if !ids.is_empty() => ids,
+            Ok(_) => break,
+            Err(err) => {
+                warn!("Could not prepare a repair of the files that failed verification: {err}");
+                break;
+            }
+        };
         warn!(
-            "Failed to finalize repository hash rollup for repo={}",
-            normalized_repo_url
+            "Downloaded files failed verification; transferring them again before any rollback: repo={} files={} strategy={}",
+            normalized_repo_url,
+            repairable.len(),
+            super::verification_repair::repair_label(transfer)
         );
+        emit_progress!(ProgressEvent::Stage {
+            label: format!(
+                "Downloading {} file(s) again that failed verification",
+                repairable.len()
+            ),
+            percent: 0.87,
+        });
+        if let Err(err) = download_files(
+            context.clone(),
+            Some(progress_tx.clone()),
+            download_speed_limit_mbps,
+            download_pause_rx.clone(),
+            cancel_rx.clone(),
+            rollback_session.clone(),
+            None,
+            Some(repairable.clone()),
+            operation_id.clone(),
+            telemetry_epoch.clone(),
+            Some(write_targets.clone()),
+            transfer,
+        )
+        .await
+        {
+            warn!(
+                "Repair transfer did not complete: repo={} strategy={} error={err}",
+                normalized_repo_url,
+                super::verification_repair::repair_label(transfer)
+            );
+            continue;
+        }
+        for id in &repairable {
+            hashed_download_file_ids.remove(id);
+        }
+        let repair_hash = run_incremental_hash_batch(
+            context.clone(),
+            &normalized_repo_url,
+            &mut incremental_hash_tree_context,
+            &repairable,
+            &mut hashed_download_file_ids,
+            &mut incremental_hash_duration,
+            &mut hash_tree_loads,
+            Some(&progress_tx),
+            hash_io_profile,
+            &mut sticky_auto_hash_profile,
+            &mut addon_hash_metrics,
+            0.91,
+            force_redownload,
+            &[],
+        )
+        .await;
+        hash_phase_timings.merge(&repair_hash.phase_timings);
+        verification = finalize_and_verify_downloads(
+            &context,
+            &normalized_repo_url,
+            &mut incremental_hash_tree_context,
+            true,
+            &download_file_ids,
+        )
+        .await;
+        if verification.is_ok() {
+            info!(
+                "Repaired downloaded files that failed verification: repo={} files={} strategy={}",
+                normalized_repo_url,
+                repairable.len(),
+                super::verification_repair::repair_label(transfer)
+            );
+        }
     }
-    let verification = if finalized_hashes && !context.hash_evidence.is_incomplete() {
-        verify_downloaded_files(context.clone(), &normalized_repo_url, &download_file_ids).await
-    } else {
-        Err(anyhow::anyhow!(
-            "Failed to finalize downloaded-file checksums"
-        ))
-    };
-    if let Err(error) = verification {
-        let message = format!("Update verification failed: {}", error);
-        error!("{}", message);
+    let cancelled = *cancel_rx.borrow();
+    if let Err(error) = verification.and_then(|()| {
+        anyhow::ensure!(!cancelled, "Update cancelled");
+        Ok(())
+    }) {
         let rollback_error = if let Some(session) = rollback_session.as_ref() {
             emit_progress!(ProgressEvent::Stage {
                 label: "Reverting changes".into(),
@@ -4412,26 +4745,43 @@ async fn run_repository_pipeline(
         } else {
             None
         };
+        if cancelled || *cancel_rx.borrow() {
+            if let Some(error) = rollback_error {
+                summary.log_table("failed-rollback");
+                emit_progress!(ProgressEvent::Failed(format!(
+                    "Failed to revert cancelled update: {error}"
+                )));
+            } else {
+                summary.log_table("cancelled");
+                emit_progress!(ProgressEvent::Cancelled);
+            }
+            return;
+        }
+        let message = format!("Update verification failed: {error}");
+        error!("{message}");
         if let Err(error) = invalidate_remote_graph(context.clone(), &normalized_repo_url).await {
             warn!(
                 "Could not invalidate remote metadata after verification failure: {}",
                 error
             );
         }
-        if let Some(error) = rollback_error {
-            let message = format!("{} Rollback also failed: {}", message, error);
-            error!("{}", message);
-            summary.log_table("failed-rollback");
-            emit_progress!(ProgressEvent::Failed(message));
-            return;
+        if let Some(error) = rollback_error.as_ref() {
+            error!("{} Rollback also failed: {}", message, error);
         }
-        if allow_verification_retry && !context.hash_evidence.is_incomplete() {
-            verification_retry.store(true, std::sync::atomic::Ordering::Relaxed);
+        // The retry downloads whole files, and its stale recovery settles
+        // whatever an incomplete rollback left behind.
+        if !context.hash_evidence.is_incomplete() && retries.request(PipelineRetry::Verification) {
             summary.log_table("retrying-verification");
             emit_progress!(ProgressEvent::Stage {
                 label: "Verification failed; retrying with fresh metadata".into(),
                 percent: 0.0
             });
+            return;
+        }
+        if let Some(error) = rollback_error {
+            let message = format!("{} Rollback also failed: {}", message, error);
+            summary.log_table("failed-rollback");
+            emit_progress!(ProgressEvent::Failed(message));
             return;
         }
         summary.log_table("failed-verification");
@@ -4536,7 +4886,7 @@ async fn run_repository_pipeline(
         incremental_files: hashed_download_file_ids.len(),
         remaining_files: remaining_file_ids.len(),
         tree_loads: hash_tree_loads,
-        finalized: finalized_hashes,
+        finalized: !context.hash_evidence.is_incomplete(),
         total_elapsed: total_hash_duration,
         incremental_elapsed: incremental_hash_duration,
         finalize_elapsed: hash_start.elapsed(),
@@ -4633,18 +4983,21 @@ async fn run_repository_pipeline(
     if let Some(session) = rollback_session.as_ref() {
         let mut rollback = session.lock().await;
         let touched_files = rollback.touched_file_ids().len();
-        if let Err(err) = rollback.commit().await {
-            let message = format!("Failed to commit update rollback cleanup: {}", err);
-            error!("{}", message);
-            summary.log_table("failed-rollback-commit");
-            emit_progress!(ProgressEvent::Failed(message));
-            return;
+        // The files are in place; a record left uncommitted is settled by forward
+        // recovery at the next start, which keeps every promoted file.
+        match rollback.commit().await {
+            Ok(()) => {
+                UpdateRollbackSession::clear_recovery_notice(&normalized_repo_url, &local_path);
+                info!(
+                    "Committed update rollback session for repo={} touched_files={}",
+                    normalized_repo_url, touched_files
+                );
+            }
+            Err(err) => warn!(
+                "Could not clean up the update recovery record for repo={}; the next start settles it: {}",
+                normalized_repo_url, err
+            ),
         }
-        UpdateRollbackSession::clear_recovery_notice(&normalized_repo_url, &local_path);
-        info!(
-            "Committed update rollback session for repo={} touched_files={}",
-            normalized_repo_url, touched_files
-        );
     }
     summary.push(
         StageEntry::new("download", download_start.elapsed())
@@ -4661,6 +5014,13 @@ async fn run_repository_pipeline(
         StageEntry::new("hash_finalize", hash_start.elapsed())
             .with("remaining_files", remaining_file_ids.len()),
     );
+    if recovered_redownloads > 0 {
+        emit_progress!(ProgressEvent::UpdateNotice(
+            UpdateNotice::InterruptedUpdateRedownloaded {
+                files: recovered_redownloads,
+            }
+        ));
+    }
     summary.log_table("completed");
     emit_progress!(ProgressEvent::Stage {
         label: "Done".into(),
@@ -4739,21 +5099,34 @@ pub fn spawn_repository_sync(
             }
         };
         rt.block_on(async {
-            let retry = std::sync::atomic::AtomicBool::new(false);
-            for attempt in 0..2 {
+            let mut retries = PipelineRetries::default();
+            let mut attempt_options = options;
+            loop {
                 run_repository_pipeline(
                     repository_url.clone(),
                     local_path.clone(),
                     mod_enabled_overrides.clone(),
                     progress_tx.clone(),
                     mode,
-                    options.clone(),
-                    (&retry, attempt == 0),
+                    attempt_options.clone(),
+                    &mut retries,
                 )
                 .await;
-                if !retry.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                let Some(reason) = retries.next.take() else {
+                    break;
+                };
+                if *attempt_options.cancel_rx.borrow() {
+                    send_progress_event(
+                        &progress_tx,
+                        ProgressEvent::Cancelled,
+                        &attempt_options.operation_id,
+                    );
                     break;
                 }
+                attempt_options.discard_prepared_queue = true;
+                attempt_options.force_redownload = false;
+                attempt_options.force_full_downloads |=
+                    matches!(reason, PipelineRetry::Verification);
             }
         });
     })
@@ -4771,6 +5144,24 @@ mod prepared_queue_tests;
 mod tests {
     use super::*;
     use crate::core::db::{FoxyDb, params};
+
+    #[test]
+    fn queue_rebuild_and_verification_retry_have_independent_limits() {
+        let mut retries = PipelineRetries::default();
+        assert!(retries.request(PipelineRetry::EmptyQueue));
+        assert!(matches!(
+            retries.next.take(),
+            Some(PipelineRetry::EmptyQueue)
+        ));
+        assert!(!retries.request(PipelineRetry::EmptyQueue));
+        assert!(retries.request(PipelineRetry::Verification));
+        assert!(matches!(
+            retries.next.take(),
+            Some(PipelineRetry::Verification)
+        ));
+        assert!(!retries.request(PipelineRetry::Verification));
+        assert!(retries.next.is_none());
+    }
 
     #[tokio::test]
     async fn reverted_shared_files_invalidate_siblings_and_parent_baselines() {

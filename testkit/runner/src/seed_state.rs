@@ -22,12 +22,21 @@ pub fn canonical_repository_url(url: &str) -> String {
     }
 }
 
-pub fn pending_diff(addon_name: &str) -> String {
+/// A saved update in the shape Foxy writes for one modified file. An addon entry
+/// with no files and no bytes is a legacy cleanup hint that Foxy defers to a
+/// local check at startup instead of restoring it.
+pub fn pending_diff(addon_name: &str, file_name: &str, file_bytes: u64) -> String {
     serde_json::json!([{
         "name": addon_name,
         "needs_update": true,
-        "total_bytes": 0,
-        "files": []
+        "total_bytes": file_bytes,
+        "files": [{
+            "name": file_name,
+            "needs_update": true,
+            "total_bytes": file_bytes,
+            "changed_parts": 1,
+            "change_kind": "modified"
+        }]
     }])
     .to_string()
 }
@@ -220,6 +229,7 @@ async fn seed_repository(
         addons[0].clone()
     };
     if existing.is_none() {
+        let (file_name, file_bytes) = first_addon_file(connection, addon.id).await?;
         let updated_at = chrono::Utc::now().timestamp();
         connection
             .execute(
@@ -228,7 +238,7 @@ async fn seed_repository(
                 (
                     turso::Value::Text(stored_url),
                     turso::Value::Text(local_path.to_string()),
-                    turso::Value::Text(pending_diff(&addon.name)),
+                    turso::Value::Text(pending_diff(&addon.name, &file_name, file_bytes)),
                     turso::Value::Integer(updated_at),
                 ),
             )
@@ -294,6 +304,24 @@ async fn stored_repository_url(
         .await?;
     let row = rows.next().await?.context("Missing repository row")?;
     Ok(row.get::<String>(0)?)
+}
+
+async fn first_addon_file(connection: &turso::Connection, addon_id: i64) -> Result<(String, u64)> {
+    let mut rows = connection
+        .query(
+            "SELECT files.name, COALESCE(files.length, 0) FROM files \
+             JOIN addon_files ON addon_files.file_id = files.id \
+             WHERE addon_files.addon_id = ? \
+             ORDER BY files.id LIMIT 1",
+            [turso::Value::Integer(addon_id)],
+        )
+        .await?;
+    let row = rows
+        .next()
+        .await?
+        .context("The case addon has no file to name in the seeded pending update")?;
+    let length = u64::try_from(row.get::<i64>(1)?).unwrap_or(0);
+    Ok((row.get::<String>(0)?, length.max(1)))
 }
 
 async fn pending_payload(
@@ -407,9 +435,22 @@ mod tests {
 
     #[test]
     fn pending_diff_names_the_addon_that_needs_an_update() {
-        let payload = pending_diff("@mod_01");
+        let payload = pending_diff("@mod_01", "file_00.bin", 4096);
         assert_eq!(addon_needing_update(&payload).as_deref(), Some("@mod_01"));
         assert_eq!(addon_needing_update("[]"), None);
+    }
+
+    #[test]
+    fn pending_diff_is_a_confirmed_update_not_a_legacy_cleanup_hint() {
+        let payload: serde_json::Value =
+            serde_json::from_str(&pending_diff("@mod_01", "file_00.bin", 4096)).unwrap();
+        let addon = &payload[0];
+        assert_eq!(addon["total_bytes"], 4096);
+        let files = addon["files"].as_array().unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0]["name"], "file_00.bin");
+        assert_eq!(files[0]["needs_update"], true);
+        assert_eq!(files[0]["change_kind"], "modified");
     }
 
     #[test]

@@ -176,7 +176,8 @@ fn role_file(role: &Role) -> Result<String, String> {
         out.push_str(&format!("  - {tool}\n"));
     }
     out.push_str("---\n");
-    out.push_str(&role.body);
+    out.push_str(role.body.trim_end());
+    out.push('\n');
     Ok(out)
 }
 
@@ -693,11 +694,14 @@ mod tests {
 
     #[test]
     fn role_file_maps_claude_tools_and_keeps_the_body() {
-        let text = role_file(&role("explorer", &["Read", "Grep", "Glob", "Bash"])).unwrap();
+        let mut source = role("explorer", &["Read", "Grep", "Glob", "Bash"]);
+        source.body.push('\n');
+        let text = role_file(&source).unwrap();
         assert!(text.starts_with(
             "---\nname: explorer\ndescription: \"Map one \\\"path\\\"\"\nsubagent: false\ntools:\n"
         ));
         assert!(text.contains("  - view_file\n  - grep_search\n  - find_by_name\n  - list_dir\n  - run_command\n---\n\nBody.\n"));
+        assert!(text.ends_with("Body.\n"));
         assert!(role_file(&role("odd", &["Teleport"])).is_err());
     }
 

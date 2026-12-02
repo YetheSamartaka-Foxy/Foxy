@@ -1,0 +1,75 @@
+{
+  "id": "state-u08-leftover-backups-ssd",
+  "kind": "perf",
+  "description": "Rollback backups left behind by older versions or lost recovery records sit in an addon folder: one beside the file it copied, one whose original is gone, and a folder occupying a backup name. Refresh and the first Download must finish in one click. The redundant backup is removed, the backup that may be the last copy of a file is kept, and the occupied backup name is worked around instead of failing the file. Guards the 1.2.3 behavior where a leftover backup that could not be removed failed the update.",
+  "build": "release",
+  "harness": "gui",
+  "timeout_s": 900,
+  "origin": {
+    "root": "${RUN_DIR}/origin-v1",
+    "port": 18308,
+    "synthetic": [
+      { "root": "${RUN_DIR}/origin-v1", "seed": 20261144, "mods": 1, "files_per_mod": 8, "file_bytes": 262144 },
+      { "root": "${RUN_DIR}/origin-v2", "seed": 20261145, "mods": 1, "files_per_mod": 8, "file_bytes": 262144 }
+    ]
+  },
+  "repository": {
+    "name": "RepoAlpha",
+    "address": "http://127.0.0.1:18308/",
+    "path": "${RUN_DIR}/repo-alpha",
+    "space_id": null
+  },
+  "operations": [
+    { "op": "download", "label": "seed-v1", "setup_once": true, "wait_timeout_s": 180 },
+    { "op": "origin-switch", "root": "${RUN_DIR}/origin-v2" },
+    { "op": "write-file", "path": "${RUN_DIR}/repo-alpha/@synthetic_000/addons/part_00000.bin.foxy.bak", "content": "stale copy of an older version" },
+    { "op": "write-file", "path": "${RUN_DIR}/repo-alpha/@synthetic_000/addons/gone.bin.foxy.bak", "content": "possibly the last copy of a removed file" },
+    { "op": "prepare-test-directory", "path": "${RUN_DIR}/repo-alpha/@synthetic_000/addons/part_00003.bin.foxy.bak" },
+    {
+      "op": "remote-refresh",
+      "label": "refresh-with-leftover-backups",
+      "wait_timeout_s": 180,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 }
+      ]
+    },
+    { "op": "assert-pending-update-count", "minimum": 1, "maximum": 1, "addons": ["@synthetic_000"] },
+    {
+      "op": "download",
+      "label": "first-click-with-leftover-backups",
+      "wait_timeout_s": 300,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 },
+        { "path": "summary.files_updated", "min": 8 }
+      ]
+    },
+    { "op": "assert-file-absent", "path": "${RUN_DIR}/repo-alpha/@synthetic_000/addons/part_00000.bin.foxy.bak" },
+    { "op": "assert-file-exists", "path": "${RUN_DIR}/repo-alpha/@synthetic_000/addons/gone.bin.foxy.bak" },
+    {
+      "op": "quick-check",
+      "label": "clean-after-download",
+      "keep_hash_record": true,
+      "wait_timeout_s": 120,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 }
+      ]
+    },
+    { "op": "assert-pending-update-count", "minimum": 0, "maximum": 0 }
+  ],
+  "repetitions": 1,
+  "warmup": false,
+  "guards": {
+    "require_storage_class": "ssd",
+    "require_no_other_foxy": true,
+    "require_clean_worktree": false,
+    "fail_on_db_wipe": true,
+    "max_run_gb": 1,
+    "oracle_command": ["${REPO_ROOT}/target/release/foxy-testkit-oracle.exe", "--repository-path", "${REPOSITORY_PATH}"]
+  }
+}

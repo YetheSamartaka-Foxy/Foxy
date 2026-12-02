@@ -128,6 +128,7 @@ async fn recover_renamed_file(status: u16, fail_manifest_once: bool) {
             "missing-file-test".to_string(),
             Arc::new(std::sync::OnceLock::new()),
             None,
+            crate::core::tasks::download_files::DownloadTransfer::Standard,
         ),
     )
     .await

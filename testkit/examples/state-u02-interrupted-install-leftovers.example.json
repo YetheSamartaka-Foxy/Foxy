@@ -1,0 +1,116 @@
+{
+  "id": "state-u02-interrupted-install-leftovers-ssd",
+  "kind": "perf",
+  "description": "Server adds two addons. Their folders already hold only Foxy's own leftovers from an interrupted first install (write lock, partial transfer, torn and temporary resume metadata), and an existing addon holds an orphan rollback backup. Refresh and the first Download must finish without a layout-mismatch pause or a prior-recovery block. A second update is then killed after a promoted file and must finish on the next Download after restart.",
+  "build": "release",
+  "harness": "gui",
+  "timeout_s": 900,
+  "origin": {
+    "root": "${RUN_DIR}/origin-v1",
+    "port": 18302,
+    "delay_ms": 300,
+    "synthetic": [
+      { "root": "${RUN_DIR}/origin-v1", "seed": 20261132, "mods": 2, "files_per_mod": 8, "file_bytes": 524288, "mod_seeds": [7101, 7102] },
+      { "root": "${RUN_DIR}/origin-v2", "seed": 20261132, "mods": 4, "files_per_mod": 8, "file_bytes": 524288, "mod_seeds": [7101, 7102, 7103, 7104] },
+      { "root": "${RUN_DIR}/origin-v3", "seed": 20261133, "mods": 4, "files_per_mod": 8, "file_bytes": 655360, "mod_seeds": [7111, 7112, 7113, 7114] }
+    ]
+  },
+  "repository": {
+    "name": "RepoAlpha",
+    "address": "http://127.0.0.1:18302/",
+    "path": "${RUN_DIR}/repo-alpha",
+    "space_id": null,
+    "auto_recheck_on_launch": true,
+    "auto_quick_scan_on_launch": true
+  },
+  "operations": [
+    { "op": "download", "label": "seed-v1", "setup_once": true, "wait_timeout_s": 240 },
+    { "op": "origin-switch", "root": "${RUN_DIR}/origin-v2" },
+    { "op": "write-file", "path": "${RUN_DIR}/repo-alpha/@synthetic_002/.foxy-write.lock", "content": "" },
+    { "op": "write-file", "path": "${RUN_DIR}/repo-alpha/@synthetic_002/addons/part_00000.bin.foxy.part", "content": "partial transfer bytes from an interrupted install\n" },
+    { "op": "write-file", "path": "${RUN_DIR}/repo-alpha/@synthetic_002/addons/part_00000.bin.foxy.part.meta", "content": "{\"version\":" },
+    { "op": "write-file", "path": "${RUN_DIR}/repo-alpha/@synthetic_003/addons/part_00001.bin.foxy.part.meta.tmp", "content": "{}" },
+    { "op": "write-file", "path": "${RUN_DIR}/repo-alpha/@synthetic_003/addons/part_00002.bin.foxy.tmp", "content": "temporary bytes\n" },
+    { "op": "write-file", "path": "${RUN_DIR}/repo-alpha/@synthetic_001/addons/part_00003.bin.foxy.bak", "content": "orphan backup without a journal entry\n" },
+    {
+      "op": "remote-refresh",
+      "label": "refresh-with-leftovers",
+      "wait_timeout_s": 180,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 }
+      ]
+    },
+    { "op": "assert-pending-update-count", "minimum": 2, "maximum": 2, "addons": ["@synthetic_002", "@synthetic_003"] },
+    {
+      "op": "download",
+      "label": "first-click-with-leftovers",
+      "wait_timeout_s": 240,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 },
+        { "path": "summary.files_updated", "min": 16 }
+      ]
+    },
+    {
+      "op": "quick-check",
+      "label": "clean-after-leftover-update",
+      "keep_hash_record": true,
+      "wait_timeout_s": 120,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 }
+      ]
+    },
+    { "op": "assert-pending-update-count", "minimum": 0, "maximum": 0 },
+    { "op": "origin-switch", "root": "${RUN_DIR}/origin-v3" },
+    {
+      "op": "remote-refresh",
+      "label": "refresh-before-killed-update",
+      "wait_timeout_s": 180,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 }
+      ]
+    },
+    { "op": "download", "label": "killed-update", "kill_after_promoted_file": true, "wait_timeout_s": 240 },
+    { "op": "startup", "label": "restart-after-kill", "wait_timeout_s": 240 },
+    {
+      "op": "download",
+      "label": "first-click-after-kill",
+      "wait_timeout_s": 300,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 }
+      ]
+    },
+    {
+      "op": "quick-check",
+      "label": "clean-after-kill-recovery",
+      "keep_hash_record": true,
+      "wait_timeout_s": 120,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 }
+      ]
+    },
+    { "op": "assert-pending-update-count", "minimum": 0, "maximum": 0 }
+  ],
+  "repetitions": 1,
+  "warmup": false,
+  "settings": { "auto_recheck_on_launch": true, "auto_quick_scan_on_launch": true },
+  "guards": {
+    "require_storage_class": "ssd",
+    "require_no_other_foxy": true,
+    "require_clean_worktree": false,
+    "fail_on_db_wipe": true,
+    "max_run_gb": 1,
+    "oracle_command": ["${REPO_ROOT}/target/release/foxy-testkit-oracle.exe", "--repository-path", "${REPOSITORY_PATH}"]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "version": "FoxyModeV1",
+  "hashAlgorithm": "BLAKE3",
+  "generatedBy": {
+    "version": "1.2.4",
+    "commit": "a1b2c3d"
+  },
+  "checksum": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  "requiredMods": [
+    {
+      "modName": "@mod_01",
+      "checkSum": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      "enabled": true
+    }
+  ],
+  "optionalMods": []
+}

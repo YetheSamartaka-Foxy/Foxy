@@ -19,10 +19,13 @@ use super::range_scheduler::{
     remove_range_meta,
 };
 use super::request::{cancellable, download_response};
-use super::{ATTEMPT_DELAY_MS, ATTEMPT_LIMIT, BUFFERED_WRITE_CAPACITY, LARGE_FILE_THRESHOLD};
+use super::{
+    ATTEMPT_DELAY_MS, ATTEMPT_LIMIT, BUFFERED_WRITE_CAPACITY, LARGE_FILE_THRESHOLD, RangeRequests,
+};
 use crate::core::utils::http_range::validate_content_range_header;
 
 pub(super) const DOWNLOAD_CANCELLED_MESSAGE: &str = "download cancelled";
+const SINGLE_STREAM_RETRY_LIMIT: u8 = 3;
 
 pub(super) struct TransferStats {
     pub(super) split_count: usize,
@@ -114,6 +117,7 @@ async fn download_file_simple(
     mut download_pause_rx: watch::Receiver<bool>,
     mut cancel_rx: watch::Receiver<bool>,
     rollback_session: Option<SharedRollbackSession>,
+    allow_resume: bool,
     metrics: Arc<DownloadMetrics>,
 ) -> anyhow::Result<TransferStats> {
     ensure_not_cancelled(&cancel_rx)?;
@@ -126,6 +130,11 @@ async fn download_file_simple(
     let total_size = download_target.size;
     let mut bytes_received = 0_u64;
     let mut attempt = 0u8;
+    let attempt_limit = if allow_resume {
+        ATTEMPT_LIMIT
+    } else {
+        SINGLE_STREAM_RETRY_LIMIT
+    };
     let mut disk_write_time = Duration::ZERO;
     let mut disk_write_count = 0usize;
 
@@ -145,7 +154,22 @@ async fn download_file_simple(
         download_target.download_cycle.store(0, Ordering::SeqCst);
     }
 
-    if let Ok(meta) = crate::core::utils::profiling::fs::metadata_async(&part_path).await {
+    // Only resume a part written by this run whose length matches tracked progress.
+    if let Ok(meta) = crate::core::utils::profiling::fs::metadata_async(&part_path).await
+        && meta.len() != download_target.download_total.load(Ordering::SeqCst) as u64
+    {
+        match tokio::fs::remove_file(&part_path).await {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err.into()),
+        }
+        download_target.download_total.store(0, Ordering::SeqCst);
+        download_target.download_cycle.store(0, Ordering::SeqCst);
+    }
+
+    if allow_resume
+        && let Ok(meta) = crate::core::utils::profiling::fs::metadata_async(&part_path).await
+    {
         let part_size = meta.len();
         if part_size > 0 && part_size < total_size as u64 {
             bytes_received = part_size;
@@ -178,6 +202,11 @@ async fn download_file_simple(
 
     loop {
         ensure_not_cancelled(&cancel_rx)?;
+        if !allow_resume {
+            bytes_received = 0;
+            download_target.download_total.store(0, Ordering::SeqCst);
+            download_target.download_cycle.store(0, Ordering::SeqCst);
+        }
         let range = (bytes_received > 0).then_some((bytes_received, None));
         let resp = download_response(
             &context.client,
@@ -204,6 +233,7 @@ async fn download_file_simple(
             download_target.download_cycle.store(0, Ordering::SeqCst);
         }
         if resp.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+            anyhow::ensure!(allow_resume, "Whole-file request returned partial content");
             validate_content_range_header(
                 &resp,
                 bytes_received,
@@ -236,7 +266,9 @@ async fn download_file_simple(
             .await?;
             match chunk_result {
                 Ok(Ok(Some(bytes))) => {
-                    attempt = 0;
+                    if allow_resume {
+                        attempt = 0;
+                    }
                     let n = bytes.len();
                     if n as u64 > (total_size as u64).saturating_sub(bytes_received) {
                         anyhow::bail!("Download response exceeds expected file size");
@@ -290,10 +322,10 @@ async fn download_file_simple(
             });
         }
 
-        if attempt >= ATTEMPT_LIMIT {
+        if attempt >= attempt_limit {
             anyhow::bail!(
                 "Exceeded {} retry attempts for simple download: {}",
-                ATTEMPT_LIMIT,
+                attempt_limit,
                 path
             );
         }
@@ -321,7 +353,7 @@ pub(super) async fn download_file_ranges(
     download_pause_rx: watch::Receiver<bool>,
     cancel_rx: watch::Receiver<bool>,
     rollback_session: Option<SharedRollbackSession>,
-    supports_range: bool,
+    range_requests: RangeRequests,
     metrics: Arc<DownloadMetrics>,
     scheduler: Arc<DownloadSchedulerState>,
 ) -> anyhow::Result<TransferStats> {
@@ -334,7 +366,7 @@ pub(super) async fn download_file_ranges(
 
     let total_size = download_target.size;
 
-    if !supports_range || total_size <= LARGE_FILE_THRESHOLD {
+    if range_requests != RangeRequests::Parallel || total_size <= LARGE_FILE_THRESHOLD {
         return download_file_simple(
             context,
             download_target,
@@ -344,6 +376,7 @@ pub(super) async fn download_file_ranges(
             download_pause_rx,
             cancel_rx,
             rollback_session,
+            range_requests != RangeRequests::Disabled,
             metrics,
         )
         .await;
@@ -364,6 +397,7 @@ pub(super) async fn download_file_ranges(
         Arc::clone(&download_target.download_remote_url),
         Arc::clone(&download_target.download_local_path),
         total_size,
+        super::range_scheduler::part_identity(&download_target.remote_checksum),
         download_target.download_total.clone(),
         download_target.download_cycle.clone(),
         limiter,
@@ -446,6 +480,7 @@ mod tests {
                 download_local_path: Arc::from(path.as_str()),
                 size,
                 expected_download_bytes: size,
+                remote_checksum: Arc::from(""),
                 download_total: Arc::new(AtomicUsize::new(0)),
                 download_cycle: Arc::new(AtomicUsize::new(0)),
             };
@@ -460,7 +495,7 @@ mod tests {
                     pause_rx.clone(),
                     cancel_rx.clone(),
                     None,
-                    true,
+                    RangeRequests::Parallel,
                     Arc::new(DownloadMetrics::new()),
                     Arc::new(DownloadSchedulerState::new(
                         super::super::DownloadResourceLimits::normal(),

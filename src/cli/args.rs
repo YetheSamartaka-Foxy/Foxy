@@ -1404,6 +1404,16 @@ pub struct RepoSyncArgs {
     pub selector: RepoSelectorArgs,
     #[arg(long, help = "Synchronization mode")]
     pub mode: RepoSyncMode,
+    #[arg(
+        long,
+        help = "Approve the junction and symlink targets this download writes through, as listed by a run without this flag"
+    )]
+    pub approve_linked_targets: bool,
+    #[arg(
+        long,
+        help = "Approve writing to addon folders whose storage device changed since they were last checked, as listed by a run without this flag"
+    )]
+    pub approve_storage_change: bool,
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug)]
@@ -1473,6 +1483,16 @@ pub struct RepoWipeDbArgs {
 pub struct RepoForceRedownloadArgs {
     #[command(flatten)]
     pub selector: RepoSelectorArgs,
+    #[arg(
+        long,
+        help = "Approve the junction and symlink targets this download writes through, as listed by a run without this flag"
+    )]
+    pub approve_linked_targets: bool,
+    #[arg(
+        long,
+        help = "Approve writing to addon folders whose storage device changed since they were last checked, as listed by a run without this flag"
+    )]
+    pub approve_storage_change: bool,
 }
 
 #[derive(Subcommand, Debug)]
@@ -1499,7 +1519,7 @@ pub struct AddonSetArgs {
     pub selector: RepoSelectorArgs,
     #[arg(long, help = "Addon name")]
     pub addon: String,
-    #[arg(long, help = "Target enabled state (true/false)")]
+    #[arg(long, action = clap::ArgAction::Set, num_args = 0..=1, default_missing_value = "true", default_value_t = false, help = "Target enabled state (true/false)")]
     pub enabled: bool,
 }
 
@@ -1710,7 +1730,7 @@ pub struct ReforgerRemoveArgs {
 pub struct ReforgerSetArgs {
     /// Reforger Workshop GUID or URL.
     pub guid: String,
-    #[arg(long, help = "Target enabled state (true/false)")]
+    #[arg(long, action = clap::ArgAction::Set, num_args = 0..=1, default_missing_value = "true", default_value_t = false, help = "Target enabled state (true/false)")]
     pub enabled: bool,
 }
 
@@ -4148,5 +4168,96 @@ mod tests {
             ])
             .is_err()
         );
+    }
+
+    #[test]
+    fn addon_and_reforger_selection_accept_explicit_boolean_and_flag_forms() {
+        for (value, expected) in [(Some("false"), false), (Some("true"), true), (None, true)] {
+            let mut addon = vec!["foxy", "addon", "set", "--repo-name", "RepoAlpha"];
+            addon.extend(["--addon", "@mod_01", "--enabled"]);
+            let mut reforger = vec!["foxy", "game", "reforger", "set", "GUID01", "--enabled"];
+            if let Some(value) = value {
+                addon.push(value);
+                reforger.push(value);
+            }
+            let Some(CliCommand::Addon {
+                command: AddonCommand::Set(args),
+            }) = CliArgs::try_parse_from(&addon).unwrap().command
+            else {
+                panic!("unexpected addon command");
+            };
+            assert_eq!(args.enabled, expected, "{addon:?}");
+            let Some(CliCommand::Game {
+                command:
+                    GameCommand::Reforger {
+                        command: ReforgerCommand::Set(args),
+                    },
+            }) = CliArgs::try_parse_from(&reforger).unwrap().command
+            else {
+                panic!("unexpected reforger command");
+            };
+            assert_eq!(args.enabled, expected, "{reforger:?}");
+        }
+        assert!(
+            CliArgs::try_parse_from([
+                "foxy",
+                "addon",
+                "set",
+                "--repo-name",
+                "RepoAlpha",
+                "--addon",
+                "@mod_01",
+                "--enabled",
+                "invalid"
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn repository_downloads_accept_linked_target_approval() {
+        let parse = |extra: &[&str], force: bool| {
+            let mut argv = if force {
+                vec![
+                    "foxy",
+                    "repo",
+                    "force-redownload",
+                    "--repo-name",
+                    "RepoAlpha",
+                ]
+            } else {
+                vec![
+                    "foxy",
+                    "repo",
+                    "sync",
+                    "--repo-name",
+                    "RepoAlpha",
+                    "--mode",
+                    "download",
+                ]
+            };
+            argv.extend_from_slice(extra);
+            match CliArgs::try_parse_from(&argv).unwrap().command {
+                Some(CliCommand::Repo {
+                    command: RepoCommand::Sync(args),
+                }) => (args.approve_linked_targets, args.approve_storage_change),
+                Some(CliCommand::Repo {
+                    command: RepoCommand::ForceRedownload(args),
+                }) => (args.approve_linked_targets, args.approve_storage_change),
+                other => panic!("unexpected command {other:?}"),
+            }
+        };
+        for force in [false, true] {
+            assert_eq!(parse(&[], force), (false, false));
+            assert_eq!(parse(&["--approve-linked-targets"], force), (true, false));
+            assert_eq!(parse(&["--approve-storage-change"], force), (false, true));
+            assert_eq!(
+                parse(
+                    &["--approve-linked-targets", "--approve-storage-change"],
+                    force
+                ),
+                (true, true)
+            );
+        }
     }
 }

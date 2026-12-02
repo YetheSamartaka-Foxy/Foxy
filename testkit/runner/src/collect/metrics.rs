@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use super::event_lines;
 
 pub fn run_metrics(text: &str) -> Value {
-    let mut result = json!({"files":null,"bytes":null,"download_retries":null,"download_retried_files":0,"db_write_time_ms":null,"lock_retries":null,"total_backoff_ms":null,"elapsed_ms":null,"permit_wait_ms_total":null,"write_calls_total":null,"write_failures_total":null,"write_retries_total":null,"checkpoint_total_s":null,"hash_work_bytes":0,"hash_total_s":0.0,"tree_verify_runs":0,"fs_watcher_starts":0,"prepared_queue_reuses":0,"pipeline_outcome":null,"failed_pipelines":0,"content_refresh_runs":0,"content_refresh_files_sampled":0,"hash_source_segments_files":0,"hash_source_reread_files":0,"hash_batches_after_download":0,"final_hash_flush_files":0,"download_large_files_limit":null,"download_small_files_limit":null,"download_patch_applies_limit":null,"first_download_start_ms":null,"patch_fallbacks":0,"patch_applies":0,"patch_range_requests":0,"patch_gap_bytes":0,"patch_copy_bytes":0,"patch_cancelled":0});
+    let mut result = json!({"files":null,"bytes":null,"download_retries":null,"download_retried_files":0,"db_write_time_ms":null,"lock_retries":null,"total_backoff_ms":null,"elapsed_ms":null,"permit_wait_ms_total":null,"write_calls_total":null,"write_failures_total":null,"write_retries_total":null,"checkpoint_total_s":null,"hash_work_bytes":0,"hash_total_s":0.0,"tree_verify_runs":0,"fs_watcher_starts":0,"prepared_queue_reuses":0,"pipeline_outcome":null,"failed_pipelines":0,"incomplete_pipelines":0,"failed_syncs":0,"content_refresh_runs":0,"content_refresh_files_sampled":0,"hash_source_segments_files":0,"hash_source_reread_files":0,"hash_batches_after_download":0,"final_hash_flush_files":0,"download_large_files_limit":null,"download_small_files_limit":null,"download_patch_applies_limit":null,"first_download_start_ms":null,"patch_fallbacks":0,"patch_applies":0,"patch_range_requests":0,"patch_gap_bytes":0,"patch_copy_bytes":0,"patch_cancelled":0});
     for key in [
         "hash_profile_rotation",
         "hash_profile_selected",
@@ -177,7 +177,17 @@ pub fn run_metrics(text: &str) -> Value {
         .filter(|o| o.starts_with("failed") || o.starts_with("cancelled"))
         .count() as u64)
         .into();
-
+    result["incomplete_pipelines"] = (outcomes
+        .iter()
+        .filter(|o| o.starts_with("incomplete"))
+        .count() as u64)
+        .into();
+    result["failed_syncs"] = (event_lines(text)
+        .filter(|line| {
+            line.contains("Repository sync finished: ") && line.contains(" success=false mode=")
+        })
+        .count() as u64)
+        .into();
     let refresh = regex::Regex::new(
         r"Content-hash baseline refreshed: .*?files_hashed=(\d+)/\d+ files_reused_from_hash_pass=(\d+)",
     )
@@ -369,6 +379,18 @@ INFO Starting filesystem watcher for 2 paths",
         );
         assert_eq!(metrics["pipeline_outcome"], "early-exit-clean");
         assert_eq!(metrics["failed_pipelines"], 1);
+        assert_eq!(metrics["incomplete_pipelines"], 0);
+        assert_eq!(metrics["failed_syncs"], 0);
+    }
+
+    #[test]
+    fn incomplete_outcomes_and_summaryless_ui_failures_are_counted() {
+        let metrics = run_metrics(
+            "[2026-11-28 15:25:01.000000 +01:00] INFO  [m] Pipeline summary: op=repo-sync-0004 mode=RemoteRefreshOnly outcome=incomplete-integrity repo=r stages=4 elapsed=1.00s\n[2026-11-28 15:25:01.500000 +01:00] INFO  [m] Repository sync finished: repo=RepoAlpha success=false mode=Some(Download)\n[2026-11-28 15:25:02.000000 +01:00] INFO  [m] Repository sync finished: repo=RepoAlpha success=true mode=Some(Download)\nRepository sync finished: repo=RepoAlpha success=false mode=Some(Download)",
+        );
+        assert_eq!(metrics["failed_pipelines"], 0);
+        assert_eq!(metrics["incomplete_pipelines"], 1);
+        assert_eq!(metrics["failed_syncs"], 1);
     }
 
     #[test]

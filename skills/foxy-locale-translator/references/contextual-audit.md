@@ -1,0 +1,11 @@
+# One-off contextual audit
+
+Use this workflow when asked to find existing translations whose meaning is wrong in Foxy. Set the scope to the requested locales and features. For an all-locale request, inventory every bundled catalog against the current English values and preserve pending edits.
+
+1. Establish a structural baseline with the i18n checker. Use `--report-english` for fallback candidates. Include populated translations in the semantic review.
+2. Triage across the scoped catalogs. Useful signals include the same target value for different English actions or states, altered numbers or units, garbled or mixed-language prose, line breaks rendered as text, and old translations for English values changed under stable keys. Treat signals as leads. Shared technical words, synonyms, localized number formats, and plural categories can explain a match or difference.
+3. Review by feature across the applicable locales. Start with destructive and recovery dialogs, action/status pairs, short labels, and technical metrics. Confirm the meaning in the caller, adjacent controls, and Help. Compare the current English **value** with the translation. A weekday key may be in an array and a metric label may be defined with the data it measures. See [Foxy context examples](localization-quality.md#foxy-context-examples).
+4. Fix confirmed defects and check related occurrences across labels, Help, and plural variants. Keep legitimate locale choices. For a lookup defect, verify the key passed by the caller and the decoded key in each catalog. If a fix requires changing a key, keep the callers, English catalog, and affected locales in agreement.
+5. Apply focused UTF-8 batches through `locale-apply`. Run the [skill's validation](../SKILL.md#validation), check the diff, and confirm any runtime lookup fix against the exact caller key. Report the scope of the catalog scan, the areas reviewed in context, the fixes, and any limits to semantic or visual verification.
+
+For a broad audit, work in small feature batches and keep notes and translation maps in `.local/`. When work is delegated, give each reviewer a distinct feature or locale group, the source context, and the same translation rules. Review consequential fixes against the caller before merging.

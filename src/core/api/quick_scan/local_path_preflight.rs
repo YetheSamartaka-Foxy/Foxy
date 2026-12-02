@@ -1,6 +1,8 @@
 use crate::core::models::model_tree::Tree;
+use crate::core::utils::content_hash::is_foxy_temp_artifact_path;
 use crate::core::utils::format::sanitize_log_path_str;
 use log::{info, warn};
+use std::collections::HashMap;
 use std::path::Path;
 
 const SAMPLE_LIMIT: usize = 5;
@@ -10,6 +12,8 @@ const SUSPECT_MISSING_FILE_RATIO_DENOMINATOR: usize = 10;
 const SUSPECT_MISSING_ADDON_RATIO_NUMERATOR: usize = 1;
 const SUSPECT_MISSING_ADDON_RATIO_DENOMINATOR: usize = 2;
 
+/// Require this fraction of the expected filenames and sizes at other paths before
+/// treating a fully unresolved addon as a layout mismatch.
 const LAYOUT_MISMATCH_MIN_DISK_RATIO_NUMERATOR: usize = 1;
 const LAYOUT_MISMATCH_MIN_DISK_RATIO_DENOMINATOR: usize = 2;
 /// Upper bound on directory entries scanned per addon when probing for on-disk
@@ -25,6 +29,8 @@ const ROOT_LOCATE_ENTRY_BUDGET: usize = 50_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AddonPathProblem {
     MissingDir,
+    /// Expected filenames appear elsewhere in the folder, and none resolve at
+    /// their declared paths.
     LayoutMismatch,
     FilesMissing,
 }
@@ -36,7 +42,8 @@ pub(crate) struct AddonPathDiagnostic {
     pub(crate) dir_exists: bool,
     pub(crate) expected_files: usize,
     pub(crate) resolved_files: usize,
-    pub(crate) on_disk_files: usize,
+    /// Files with the expected name and size found elsewhere under the addon folder.
+    pub(crate) misplaced_matches: usize,
     pub(crate) problem: AddonPathProblem,
 }
 
@@ -51,7 +58,8 @@ pub(crate) struct LocalPathAvailability {
     pub(crate) existing_files: usize,
     pub(crate) existing_files_with_expected_size: usize,
     pub(crate) missing_files: usize,
-
+    /// Addons with matching filenames elsewhere inside the folder and no
+    /// expected files at their manifest paths.
     pub(crate) addons_with_disk_content_unresolved: usize,
     pub(crate) had_prior_local_state: bool,
     pub(crate) had_prior_missing_local_state: bool,
@@ -77,6 +85,7 @@ impl LocalPathAvailability {
             && self.addons_with_disk_content_unresolved == 0
     }
 
+    /// `true` when enough expected filenames were found at other paths.
     pub(crate) fn layout_mismatch_suspected(&self) -> bool {
         self.addons_with_disk_content_unresolved > 0
     }
@@ -191,23 +200,35 @@ pub(crate) fn summarize_local_path_availability(tree: &Tree) -> LocalPathAvailab
                 .saturating_mul(LAYOUT_MISMATCH_MIN_DISK_RATIO_NUMERATOR)
                 .div_ceil(LAYOUT_MISMATCH_MIN_DISK_RATIO_DENOMINATOR)
                 .max(1);
-            let disk_files = count_disk_files_capped(
+            let mut expected_files_by_name = HashMap::<String, Vec<u64>>::new();
+            for file in mod_node.files.iter().filter_map(|idx| tree.files.get(*idx)) {
+                if let Some(name) = Path::new(file.local_path.trim()).file_name() {
+                    expected_files_by_name
+                        .entry(name.to_string_lossy().to_lowercase())
+                        .or_default()
+                        .push(file.length);
+                }
+            }
+            let mut samples = Vec::new();
+            let matches = count_matching_disk_files(
                 Path::new(addon_path),
-                addon_expected_files,
-                &mut sample_unresolved_disk_paths,
-                SAMPLE_LIMIT,
+                expected_files_by_name,
+                needed,
+                &mut samples,
             );
-            if disk_files >= needed {
+            if matches >= needed {
                 addons_with_disk_content_unresolved += 1;
-                Some((AddonPathProblem::LayoutMismatch, disk_files))
+                let remaining = SAMPLE_LIMIT - sample_unresolved_disk_paths.len();
+                sample_unresolved_disk_paths.extend(samples.into_iter().take(remaining));
+                Some((AddonPathProblem::LayoutMismatch, matches))
             } else {
-                Some((AddonPathProblem::FilesMissing, disk_files))
+                Some((AddonPathProblem::FilesMissing, matches))
             }
         } else {
             None
         };
 
-        if let Some((problem, on_disk_files)) = problem
+        if let Some((problem, misplaced_matches)) = problem
             && addon_diagnostics.len() < DIAGNOSTIC_ADDON_LIMIT
         {
             addon_diagnostics.push(AddonPathDiagnostic {
@@ -216,7 +237,7 @@ pub(crate) fn summarize_local_path_availability(tree: &Tree) -> LocalPathAvailab
                 dir_exists: addon_dir_exists,
                 expected_files: addon_expected_files,
                 resolved_files: addon_resolved_files,
-                on_disk_files,
+                misplaced_matches,
                 problem,
             });
         }
@@ -242,15 +263,15 @@ pub(crate) fn summarize_local_path_availability(tree: &Tree) -> LocalPathAvailab
     }
 }
 
-/// Count regular files and collect path samples, bounded to avoid untrusted
+/// Count matching files and collect path samples, bounded to avoid untrusted
 /// trees stalling preflight. Symlinks are skipped to avoid loops.
-fn count_disk_files_capped(
+fn count_matching_disk_files(
     root: &Path,
+    mut expected_files_by_name: HashMap<String, Vec<u64>>,
     cap: usize,
     samples: &mut Vec<String>,
-    sample_limit: usize,
 ) -> usize {
-    if cap == 0 {
+    if cap == 0 || expected_files_by_name.is_empty() {
         return 0;
     }
     let mut count = 0usize;
@@ -268,8 +289,27 @@ fn count_disk_files_capped(
             match entry.file_type() {
                 Ok(file_type) if file_type.is_dir() => stack.push(entry.path()),
                 Ok(file_type) if file_type.is_file() => {
+                    let name = entry.file_name();
+                    let name = name.to_string_lossy();
+                    if is_foxy_temp_artifact_path(&name) {
+                        continue;
+                    }
+                    let Some(lengths) = expected_files_by_name.get_mut(&name.to_lowercase()) else {
+                        continue;
+                    };
+                    if lengths.is_empty() {
+                        continue;
+                    }
+                    let Ok(metadata) = entry.metadata() else {
+                        continue;
+                    };
+                    let Some(index) = lengths.iter().position(|&length| length == metadata.len())
+                    else {
+                        continue;
+                    };
+                    lengths.swap_remove(index);
                     count += 1;
-                    if samples.len() < sample_limit {
+                    if samples.len() < SAMPLE_LIMIT {
                         samples.push(entry.path().display().to_string());
                     }
                     if count >= cap {
@@ -372,14 +412,14 @@ fn log_problem_addon_disk_state(repo_name_or_url: &str, summary: &LocalPathAvail
             String::from("<folder missing>")
         };
         warn!(
-            "  addon='{}' problem={:?} configured_path={} dir_exists={} expected_files={} resolved_files={} on_disk_files={} contents=[{}]",
+            "  addon='{}' problem={:?} configured_path={} dir_exists={} expected_files={} resolved_files={} misplaced_matches={} contents=[{}]",
             diagnostic.name,
             diagnostic.problem,
             sanitize_log_path_str(&diagnostic.configured_path),
             diagnostic.dir_exists,
             diagnostic.expected_files,
             diagnostic.resolved_files,
-            diagnostic.on_disk_files,
+            diagnostic.misplaced_matches,
             contents
         );
     }
@@ -476,8 +516,6 @@ pub(crate) fn suspect_local_path_mismatch(summary: &LocalPathAvailability) -> bo
         return false;
     }
 
-    // Confirmed on-disk content with no expected paths indicates layout drift,
-    // not missing files; require physical evidence before classifying it.
     if summary.layout_mismatch_suspected() {
         return true;
     }
@@ -913,6 +951,45 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_install_artifacts_do_not_block_repository_check() {
+        let dir = tempdir().unwrap();
+        let mut tree = with_prior_local_state(test_tree(dir.path(), &["@mod_01", "@mod_02"], 20));
+        tree.mod_nodes[1].files.truncate(1);
+        tree.files.truncate(21);
+        for addon in &tree.mods {
+            fs::create_dir_all(&addon.local_path).unwrap();
+        }
+        for file in &tree.files[..20] {
+            fs::write(&file.local_path, b"data").unwrap();
+        }
+
+        let addon_dir = Path::new(&tree.mods[1].local_path);
+        for name in [
+            ".foxy-write.lock",
+            "file_0.pbo.foxy.part",
+            "file_0.pbo.foxy.part.meta",
+            "file_0.pbo.foxy.part.meta.tmp",
+            "file_0.pbo.foxy.tmp",
+            "file_0.pbo.foxy.bak",
+        ] {
+            let artifact = addon_dir.join(name);
+            fs::write(&artifact, b"data").unwrap();
+
+            let summary = summarize_local_path_availability(&tree);
+
+            assert!(!suspect_local_path_mismatch(&summary), "{name}");
+            assert_eq!(summary.missing_files, 1);
+            assert_eq!(
+                summary.addon_diagnostics[0].problem,
+                AddonPathProblem::FilesMissing
+            );
+            assert!(summary.sample_unresolved_disk_paths.is_empty());
+            assert!(artifact.is_file());
+            fs::remove_file(artifact).unwrap();
+        }
+    }
+
+    #[test]
     fn detects_layout_mismatch_when_content_present_under_unexpected_paths() {
         let dir = tempdir().unwrap();
         let tree = test_tree(dir.path(), &["@a", "@b"], 10);
@@ -920,7 +997,7 @@ mod tests {
             let real_subdir = Path::new(&addon.local_path).join("real_layout");
             fs::create_dir_all(&real_subdir).unwrap();
             for i in 0..10 {
-                fs::write(real_subdir.join(format!("on_disk_{i}.pbo")), b"data").unwrap();
+                fs::write(real_subdir.join(format!("FILE_{i}.PBO")), b"data").unwrap();
             }
         }
 
@@ -967,59 +1044,44 @@ mod tests {
     }
 
     #[test]
-    fn sparse_disk_content_below_half_is_not_layout_mismatch() {
+    fn unrelated_files_do_not_block_an_addon_download() {
         let dir = tempdir().unwrap();
-        let tree = test_tree(dir.path(), &["@a"], 10);
+        let tree = test_tree(dir.path(), &["@mod_01"], 1);
         let addon_dir = Path::new(&tree.mods[0].local_path);
-        fs::create_dir_all(addon_dir).unwrap();
-
-        fs::write(addon_dir.join("leftover_a.txt"), b"x").unwrap();
-        fs::write(addon_dir.join("leftover_b.txt"), b"x").unwrap();
+        let nested = addon_dir.join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(addon_dir.join("unmanaged.pbo"), b"data").unwrap();
+        fs::write(
+            nested.join("file_0.pbo"),
+            b"unrelated content with a different size",
+        )
+        .unwrap();
 
         let summary = summarize_local_path_availability(&tree);
 
-        assert_eq!(summary.addons_with_disk_content_unresolved, 0);
+        assert_eq!(summary.missing_files, 1);
         assert!(!summary.layout_mismatch_suspected());
+        assert_eq!(
+            summary.addon_diagnostics[0].problem,
+            AddonPathProblem::FilesMissing
+        );
     }
 
     #[test]
-    fn count_disk_files_capped_stops_at_cap() {
+    fn copies_of_one_name_do_not_imply_several_expected_files_are_misplaced() {
         let dir = tempdir().unwrap();
-        for i in 0..10 {
-            fs::write(dir.path().join(format!("f{i}.bin")), b"x").unwrap();
+        let tree = test_tree(dir.path(), &["@mod_01"], 4);
+        let addon_dir = Path::new(&tree.mods[0].local_path);
+        for folder in ["nested_a", "nested_b"] {
+            let subdir = addon_dir.join(folder);
+            fs::create_dir_all(&subdir).unwrap();
+            fs::write(subdir.join("file_0.pbo"), b"data").unwrap();
         }
-        let mut samples = Vec::new();
-        let count = count_disk_files_capped(dir.path(), 3, &mut samples, 2);
-        assert_eq!(count, 3);
-        assert_eq!(samples.len(), 2);
-    }
 
-    #[test]
-    fn count_disk_files_capped_recurses_subdirs() {
-        let dir = tempdir().unwrap();
-        let sub = dir.path().join("addons");
-        fs::create_dir_all(&sub).unwrap();
-        fs::write(sub.join("a.pbo"), b"x").unwrap();
-        fs::write(sub.join("b.pbo"), b"x").unwrap();
-        let mut samples = Vec::new();
-        let count = count_disk_files_capped(dir.path(), 100, &mut samples, 5);
-        assert_eq!(count, 2);
-    }
+        let summary = summarize_local_path_availability(&tree);
 
-    #[test]
-    fn count_disk_files_capped_zero_cap_returns_zero() {
-        let dir = tempdir().unwrap();
-        fs::write(dir.path().join("f.bin"), b"x").unwrap();
-        let mut samples = Vec::new();
-        assert_eq!(count_disk_files_capped(dir.path(), 0, &mut samples, 5), 0);
-    }
-
-    #[test]
-    fn count_disk_files_capped_missing_dir_returns_zero() {
-        let dir = tempdir().unwrap();
-        let missing = dir.path().join("does_not_exist");
-        let mut samples = Vec::new();
-        assert_eq!(count_disk_files_capped(&missing, 5, &mut samples, 5), 0);
+        assert!(!summary.layout_mismatch_suspected());
+        assert_eq!(summary.addon_diagnostics[0].misplaced_matches, 1);
     }
 
     #[test]
@@ -1030,7 +1092,7 @@ mod tests {
         let real_subdir = Path::new(&tree.mods[0].local_path).join("real_layout");
         fs::create_dir_all(&real_subdir).unwrap();
         for i in 0..6 {
-            fs::write(real_subdir.join(format!("on_disk_{i}.pbo")), b"data").unwrap();
+            fs::write(real_subdir.join(format!("file_{i}.pbo")), b"data").unwrap();
         }
 
         let summary = summarize_local_path_availability(&tree);
@@ -1045,7 +1107,7 @@ mod tests {
         assert!(a.dir_exists);
         assert_eq!(a.expected_files, 6);
         assert_eq!(a.resolved_files, 0);
-        assert!(a.on_disk_files >= 3);
+        assert_eq!(a.misplaced_matches, 3);
         let b = summary
             .addon_diagnostics
             .iter()
@@ -1053,7 +1115,7 @@ mod tests {
             .expect("@b diagnostic");
         assert_eq!(b.problem, AddonPathProblem::MissingDir);
         assert!(!b.dir_exists);
-        assert_eq!(b.on_disk_files, 0);
+        assert_eq!(b.misplaced_matches, 0);
     }
 
     #[test]
@@ -1069,7 +1131,7 @@ mod tests {
             summary.addon_diagnostics[0].problem,
             AddonPathProblem::FilesMissing
         );
-        assert_eq!(summary.addon_diagnostics[0].on_disk_files, 0);
+        assert_eq!(summary.addon_diagnostics[0].misplaced_matches, 0);
     }
 
     #[test]

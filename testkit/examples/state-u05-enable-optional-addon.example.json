@@ -1,0 +1,82 @@
+{
+  "id": "state-u05-enable-optional-addon-ssd",
+  "kind": "perf",
+  "description": "An optional addon is published but disabled, so the first install stores no file rows for it. Enabling it and then running Download must fetch it in one go, and the following quick check must be clean. Guards the 1.2.4 pre-release report where a newly enabled addon without stored file metadata produced a clean check and no update. The quick check that asks for Refresh is covered by local_check_requires_file_metadata_for_newly_enabled_addon.",
+  "build": "release",
+  "harness": "cli",
+  "timeout_s": 600,
+  "origin": {
+    "root": "${RUN_DIR}/origin",
+    "port": 18305,
+    "synthetic": [
+      { "root": "${RUN_DIR}/origin", "seed": 20261138, "mods": 2, "files_per_mod": 4, "file_bytes": 65536 }
+    ]
+  },
+  "repository": {
+    "name": "RepoAlpha",
+    "address": "http://127.0.0.1:18305/",
+    "path": "${RUN_DIR}/repo-alpha",
+    "space_id": null
+  },
+  "operations": [
+    {
+      "op": "move-origin-addon-category",
+      "setup_once": true,
+      "root": "${RUN_DIR}/origin",
+      "addon": "@synthetic_001",
+      "from": "required",
+      "to": "optional"
+    },
+    { "op": "remote-refresh", "label": "learn-optional-category", "setup_once": true, "wait_timeout_s": 180 },
+    {
+      "op": "cli-command",
+      "label": "keep-optional-addon-disabled",
+      "setup_once": true,
+      "args": ["addon", "set", "--repo-name", "RepoAlpha", "--addon", "@synthetic_001", "--enabled", "false"],
+      "path_arguments": [],
+      "expected_exit_code": 0,
+      "expect": []
+    },
+    { "op": "download", "label": "seed-required-only", "setup_once": true, "wait_timeout_s": 180 },
+    { "op": "assert-file-absent", "path": "${RUN_DIR}/repo-alpha/@synthetic_001/addons/part_00000.bin" },
+    {
+      "op": "cli-command",
+      "label": "enable-optional-addon",
+      "args": ["addon", "set", "--repo-name", "RepoAlpha", "--addon", "@synthetic_001", "--enabled", "true"],
+      "path_arguments": [],
+      "expected_exit_code": 0,
+      "expect": []
+    },
+    {
+      "op": "download",
+      "label": "first-download-after-enable",
+      "wait_timeout_s": 180,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 }
+      ]
+    },
+    { "op": "assert-file-exists", "path": "${RUN_DIR}/repo-alpha/@synthetic_001/addons/part_00000.bin" },
+    { "op": "assert-file-exists", "path": "${RUN_DIR}/repo-alpha/@synthetic_001/addons/part_00003.bin" },
+    {
+      "op": "quick-check",
+      "label": "clean-after-enable-download",
+      "wait_timeout_s": 120,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 }
+      ]
+    }
+  ],
+  "repetitions": 1,
+  "warmup": false,
+  "guards": {
+    "require_storage_class": "ssd",
+    "require_no_other_foxy": true,
+    "require_clean_worktree": false,
+    "fail_on_db_wipe": true,
+    "max_run_gb": 1,
+    "oracle_command": ["${REPO_ROOT}/target/release/foxy-testkit-oracle.exe", "--repository-path", "${REPOSITORY_PATH}", "--mod", "@synthetic_000"]
+  }
+}

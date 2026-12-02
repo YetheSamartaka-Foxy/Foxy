@@ -352,7 +352,9 @@ fn restore_rejects_symlink_target_ancestor() {
     let link = t.path().join("docs");
     fs::create_dir(&real).unwrap();
     symlink(&real, &link).unwrap();
-    assert!(paths::validate_restore_target(&link.join("profile"), &[link.clone()]).is_err());
+    assert!(
+        paths::validate_restore_target(&link.join("profile"), std::slice::from_ref(&link)).is_err()
+    );
 }
 
 #[test]

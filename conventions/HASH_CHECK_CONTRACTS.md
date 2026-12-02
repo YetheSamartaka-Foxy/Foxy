@@ -20,7 +20,7 @@ The layered algorithms remain in [sync conventions](SYNC_ALGO_CONVENTION.md).
 | H10 | Managed file differences, including files removed from an accepted server manifest, determine update status. A still-present previously managed file is a pending deletion with zero transfer bytes, even when the current managed checksums and folder baseline match. Protect paths still managed by another known addon or repository. Other unmanifested extras alone never create or restore an update prompt; checks preserve them and save a complete folder baseline. List cleanup in the update plan and remove files only after Update is approved, with rollback protection. |
 | H11 | Managed-file mismatches are ordinary repair work. Offer backup of known local differences before replacement; retain the existing optional automatic backup behavior. Do not claim a checksum proves user intent. |
 | H12 | Explicit empty repositories and addons are valid publications. Distinguish them from missing lists, invalid responses and fetch failures. Preserve existing files and expose removal separately; adopting an empty graph never silently uninstalls content. |
-| H13 | After full-file verification fails and rollback succeeds, allow one fresh automatic attempt. Refresh metadata and bound this independently of transport retries. A second verification failure is terminal and pending work remains. |
+| H13 | After post-download verification detects a checksum mismatch, first redownload just the affected files without patch or resume state. Try a single stream without ranges if the fresh whole-file transfer still fails verification. If a single-stream response is interrupted, retry from byte zero with a finite retry budget. If both repairs fail, roll back and allow one attempt with fresh metadata and whole-file transfers, even after an incomplete rollback. Bound this independently of transport retries. Cancel restores the update and stops retries. Exhaustion keeps pending work and reports failure. |
 | H14 | User-created links may be checked and repaired only with explicit enrollment of the resolved write target. Show that target and known affected installations before write approval, revalidate it at dispatch and retain operation ownership. |
 | H15 | An explicit stronger check can offer to cancel weaker check-only work and start after its workers settle. Never silently interrupt a download or recovery. Deduplicate the replacement request and keep its exact instance identity. |
 | H16 | Distinguish a temporary in-memory byte verdict from successfully saved verification. Offer Retry save or an actionable recovery path. A failed save cannot clear durable pending state or become durable clean status. |
@@ -46,6 +46,9 @@ stalled read do not. Do not convert those failures into a confident download
 estimate. Retry unresolved scope after access returns. The fingerprint and tree
 checksum must describe the same stable bytes. Stable files may be checkpointed
 without accepting an incomplete repository rollup.
+
+Report confirmed missing files in the update results. The integrity notice
+lists verification blockers and offers controls for stalled reads or failed saves.
 
 An offline integrity result identifies its cached metadata basis. Accepted
 partial metadata can diagnose only the files it describes; unrepresented files

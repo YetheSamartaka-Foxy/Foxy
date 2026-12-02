@@ -22,7 +22,16 @@ use super::{ATTEMPT_LIMIT, BUFFERED_WRITE_CAPACITY};
 /// Recheck the cap after a missed notification so parked workers cannot remain asleep.
 const WORKER_GATE_RECHECK: Duration = Duration::from_millis(250);
 
-const RANGE_PART_META_VERSION: u32 = 1;
+/// Version 2 binds the part to the remote file it was started for; older
+/// sidecars carry no identity and are never resumed.
+const RANGE_PART_META_VERSION: u32 = 2;
+
+/// Identity a resumable part must match: the remote checksum of the file the
+/// part was started for. Without one no partial file can be trusted.
+pub(super) fn part_identity(remote_checksum: &str) -> Option<String> {
+    let identity = remote_checksum.trim().to_ascii_lowercase();
+    (!identity.is_empty()).then_some(identity)
+}
 
 pub(super) fn range_part_meta_path(path: &str) -> String {
     format!("{}.foxy.part.meta", path)
@@ -35,16 +44,28 @@ pub(super) struct RangePartMeta {
     pub(super) file_size: u64,
     chunk_size: u64,
     completed: Vec<u32>,
+    #[serde(default)]
+    identity: String,
 }
 
 impl RangePartMeta {
-    fn new(file_size: u64, chunk_size: u64) -> Self {
+    fn new(file_size: u64, chunk_size: u64, identity: Option<&str>) -> Self {
         Self {
             version: RANGE_PART_META_VERSION,
             file_size,
             chunk_size,
             completed: Vec::new(),
+            identity: identity.unwrap_or_default().to_string(),
         }
+    }
+
+    /// Whether this sidecar describes a part of exactly the remote file now
+    /// being downloaded. A part started for an older or different copy of the
+    /// file holds bytes that only look like progress.
+    pub(super) fn describes(&self, file_size: u64, identity: Option<&str>) -> bool {
+        self.file_size == file_size
+            && identity
+                .is_some_and(|identity| !self.identity.is_empty() && self.identity == identity)
     }
 
     fn chunk_count(&self) -> u64 {
@@ -98,15 +119,6 @@ fn chunk_len_at(index: u64, file_size: u64, chunk_size: u64) -> u64 {
     chunk_size.min(file_size.saturating_sub(start))
 }
 
-fn prefix_completed_chunks(part_len: u64, file_size: u64, chunk_size: u64) -> Vec<u32> {
-    if chunk_size == 0 || part_len == 0 {
-        return Vec::new();
-    }
-    let full_chunks =
-        (part_len.min(file_size) / chunk_size).min(chunk_count_for(file_size, chunk_size));
-    (0..full_chunks).map(|idx| idx as u32).collect()
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum PartInitPlan {
     Fresh,
@@ -116,46 +128,22 @@ enum PartInitPlan {
     AlreadyComplete,
 }
 
-/// Resume with the sidecar's recorded chunk grid, not a newly computed grid.
+/// Resume with the sidecar's recorded chunk grid only when its identity matches this remote file.
 fn plan_part_init(
     part_len: Option<u64>,
     meta: Option<&RangePartMeta>,
     file_size: u64,
     chunk_target: u64,
-    download_total: u64,
+    identity: Option<&str>,
 ) -> (PartInitPlan, u64) {
-    let meta = meta.filter(|m| m.file_size == file_size);
-    match part_len {
-        Some(len) if len == file_size => {
-            if let Some(meta) = meta {
-                if meta.completed_bytes() >= file_size {
-                    (PartInitPlan::AlreadyComplete, meta.chunk_size)
-                } else {
-                    (
-                        PartInitPlan::ResumeChunks(meta.completed.clone()),
-                        meta.chunk_size,
-                    )
-                }
-            } else if download_total >= file_size {
-                (PartInitPlan::AlreadyComplete, chunk_target)
+    match (part_len, meta.filter(|m| m.describes(file_size, identity))) {
+        (Some(len), Some(meta)) if len == file_size => {
+            if meta.completed_bytes() >= file_size {
+                (PartInitPlan::AlreadyComplete, meta.chunk_size)
             } else {
-                // Full-length preallocation without completion records has unknown contents and cannot be trusted.
-                (PartInitPlan::Fresh, chunk_target)
-            }
-        }
-        Some(len) if len < file_size => {
-            if meta.is_some() {
-                // A short ranged part with a sidecar is inconsistent because ranged parts are preallocated to full length.
-                (PartInitPlan::Fresh, chunk_target)
-            } else {
-                // Adopt a sequential prefix and refetch its boundary chunk.
                 (
-                    PartInitPlan::ResumeChunks(prefix_completed_chunks(
-                        len,
-                        file_size,
-                        chunk_target,
-                    )),
-                    chunk_target,
+                    PartInitPlan::ResumeChunks(meta.completed.clone()),
+                    meta.chunk_size,
                 )
             }
         }
@@ -288,6 +276,7 @@ pub(super) async fn download_large_file_with_range_queue(
     url: Arc<str>,
     path: Arc<str>,
     total_size: usize,
+    identity: Option<String>,
     download_total: Arc<AtomicUsize>,
     download_cycle: Arc<AtomicUsize>,
     limiter: Arc<AdaptiveBandwidthLimiter>,
@@ -308,7 +297,7 @@ pub(super) async fn download_large_file_with_range_queue(
     let (plan, chunk_size) = {
         let part_path = part_path.clone();
         let meta_path = meta_path.clone();
-        let download_total_now = download_total.load(Ordering::SeqCst) as u64;
+        let identity = identity.clone();
         let file_size = total_size as u64;
         tokio::task::spawn_blocking(move || {
             let part_len = std::fs::metadata(&part_path).ok().map(|meta| meta.len());
@@ -318,7 +307,7 @@ pub(super) async fn download_large_file_with_range_queue(
                 meta.as_ref(),
                 file_size,
                 chunk_target,
-                download_total_now,
+                identity.as_deref(),
             )
         })
         .await?
@@ -340,7 +329,7 @@ pub(super) async fn download_large_file_with_range_queue(
         _ => (Vec::new(), true),
     };
 
-    let mut resume_meta = RangePartMeta::new(total_size as u64, chunk_size);
+    let mut resume_meta = RangePartMeta::new(total_size as u64, chunk_size, identity.as_deref());
     resume_meta.completed = completed.clone();
     let resumed_bytes = resume_meta.completed_bytes();
     let completed_set = resume_meta.completed_set();
@@ -868,27 +857,34 @@ mod tests {
         assert_eq!(jobs[0].end, 199);
     }
 
+    const ID: Option<&str> = Some("abc123");
     #[test]
     fn range_part_meta_roundtrip() {
-        let mut meta = RangePartMeta::new(250, 100);
+        let mut meta = RangePartMeta::new(250, 100, ID);
         meta.completed = vec![2, 0];
         let parsed = RangePartMeta::parse(&meta.serialize()).expect("valid sidecar");
         assert_eq!(parsed.file_size, 250);
         assert_eq!(parsed.chunk_size, 100);
-
+        assert!(parsed.describes(250, ID));
         assert_eq!(parsed.completed, vec![0, 2]);
     }
 
     #[test]
     fn range_part_meta_rejects_bad_version() {
-        let mut meta = RangePartMeta::new(250, 100);
+        let mut meta = RangePartMeta::new(250, 100, ID);
         meta.version = 99;
         assert!(RangePartMeta::parse(&meta.serialize()).is_none());
     }
 
     #[test]
+    fn a_sidecar_written_before_parts_carried_an_identity_is_not_parsed() {
+        let legacy = br#"{"version":1,"file_size":250,"chunk_size":100,"completed":[0]}"#;
+        assert!(RangePartMeta::parse(legacy).is_none());
+    }
+
+    #[test]
     fn range_part_meta_rejects_out_of_range_index() {
-        let mut meta = RangePartMeta::new(250, 100);
+        let mut meta = RangePartMeta::new(250, 100, ID);
         meta.completed = vec![3];
         assert!(RangePartMeta::parse(&meta.serialize()).is_none());
     }
@@ -901,32 +897,36 @@ mod tests {
 
     #[test]
     fn range_part_meta_completed_bytes_counts_short_last_chunk() {
-        let mut meta = RangePartMeta::new(250, 100);
+        let mut meta = RangePartMeta::new(250, 100, ID);
         meta.completed = vec![0, 2];
 
         assert_eq!(meta.completed_bytes(), 150);
     }
 
     #[test]
-    fn prefix_chunks_cover_only_full_chunks() {
-        assert_eq!(prefix_completed_chunks(0, 1000, 100), Vec::<u32>::new());
-        assert_eq!(prefix_completed_chunks(99, 1000, 100), Vec::<u32>::new());
-        assert_eq!(prefix_completed_chunks(100, 1000, 100), vec![0]);
-        assert_eq!(prefix_completed_chunks(250, 1000, 100), vec![0, 1]);
+    fn a_sidecar_describes_only_the_remote_file_it_was_started_for() {
+        let meta = RangePartMeta::new(250, 100, ID);
+        assert!(meta.describes(250, ID));
+        assert!(!meta.describes(250, Some("def456")));
+        assert!(!meta.describes(300, ID));
+        assert!(!meta.describes(250, None));
+        assert!(!RangePartMeta::new(250, 100, None).describes(250, Some("")));
+        assert_eq!(part_identity("  ABC123 ").as_deref(), ID);
+        assert_eq!(part_identity("  "), None);
     }
 
     #[test]
     fn plan_fresh_when_no_part_file() {
-        let (plan, chunk) = plan_part_init(None, None, 1000, 100, 0);
+        let (plan, chunk) = plan_part_init(None, None, 1000, 100, ID);
         assert_eq!(plan, PartInitPlan::Fresh);
         assert_eq!(chunk, 100);
     }
 
     #[test]
     fn plan_resumes_from_sidecar_with_its_own_grid() {
-        let mut meta = RangePartMeta::new(1000, 250);
+        let mut meta = RangePartMeta::new(1000, 250, ID);
         meta.completed = vec![0, 3];
-        let (plan, chunk) = plan_part_init(Some(1000), Some(&meta), 1000, 100, 0);
+        let (plan, chunk) = plan_part_init(Some(1000), Some(&meta), 1000, 100, ID);
         assert_eq!(plan, PartInitPlan::ResumeChunks(vec![0, 3]));
         // Resume must reuse the sidecar's chunk grid, not the current target.
         assert_eq!(chunk, 250);
@@ -934,50 +934,55 @@ mod tests {
 
     #[test]
     fn plan_complete_when_sidecar_covers_all_bytes() {
-        let mut meta = RangePartMeta::new(1000, 250);
+        let mut meta = RangePartMeta::new(1000, 250, ID);
         meta.completed = vec![0, 1, 2, 3];
-        let (plan, _) = plan_part_init(Some(1000), Some(&meta), 1000, 100, 0);
+        let (plan, _) = plan_part_init(Some(1000), Some(&meta), 1000, 100, ID);
         assert_eq!(plan, PartInitPlan::AlreadyComplete);
     }
 
     #[test]
-    fn plan_distrusts_full_length_part_without_sidecar() {
-        let (plan, _) = plan_part_init(Some(1000), None, 1000, 100, 400);
-        assert_eq!(plan, PartInitPlan::Fresh);
-    }
-
-    #[test]
-    fn plan_complete_for_unpromoted_append_download() {
-        let (plan, _) = plan_part_init(Some(1000), None, 1000, 100, 1000);
-        assert_eq!(plan, PartInitPlan::AlreadyComplete);
-    }
-
-    #[test]
-    fn plan_adopts_append_prefix_without_sidecar() {
-        let (plan, chunk) = plan_part_init(Some(450), None, 1000, 100, 450);
-        assert_eq!(plan, PartInitPlan::ResumeChunks(vec![0, 1, 2, 3]));
-        assert_eq!(chunk, 100);
+    fn plan_distrusts_any_part_without_a_sidecar() {
+        for len in [450, 1000, 2000] {
+            let (plan, chunk) = plan_part_init(Some(len), None, 1000, 100, ID);
+            assert_eq!(plan, PartInitPlan::Fresh, "part length {len}");
+            assert_eq!(chunk, 100);
+        }
     }
 
     #[test]
     fn plan_fresh_for_short_part_with_sidecar() {
-        let meta = RangePartMeta::new(1000, 100);
-        let (plan, _) = plan_part_init(Some(450), Some(&meta), 1000, 100, 0);
+        let meta = RangePartMeta::new(1000, 100, ID);
+        let (plan, _) = plan_part_init(Some(450), Some(&meta), 1000, 100, ID);
         assert_eq!(plan, PartInitPlan::Fresh);
     }
 
     #[test]
     fn plan_fresh_when_sidecar_size_mismatches() {
-        let mut meta = RangePartMeta::new(500, 100);
+        let mut meta = RangePartMeta::new(500, 100, ID);
         meta.completed = vec![0];
-        let (plan, chunk) = plan_part_init(Some(1000), Some(&meta), 1000, 100, 0);
+        let (plan, chunk) = plan_part_init(Some(1000), Some(&meta), 1000, 100, ID);
         assert_eq!(plan, PartInitPlan::Fresh);
         assert_eq!(chunk, 100);
     }
 
+    /// The interrupted pre-allocation of an older, smaller copy of the file:
+    /// its sidecar no longer matches, and the short part must not be read as a
+    /// sequential prefix of the new copy.
     #[test]
-    fn plan_fresh_for_oversized_part() {
-        let (plan, _) = plan_part_init(Some(2000), None, 1000, 100, 0);
+    fn a_short_part_of_an_older_copy_is_never_resumed() {
+        let mut older = RangePartMeta::new(277, 10, Some("old"));
+        older.completed = (0..20).collect();
+        let (plan, _) = plan_part_init(Some(277), Some(&older), 307, 10, Some("new"));
+        assert_eq!(plan, PartInitPlan::Fresh);
+    }
+
+    #[test]
+    fn plan_fresh_when_the_remote_file_changed_at_the_same_size() {
+        let mut meta = RangePartMeta::new(1000, 250, Some("old"));
+        meta.completed = vec![0, 1];
+        let (plan, _) = plan_part_init(Some(1000), Some(&meta), 1000, 100, Some("new"));
+        assert_eq!(plan, PartInitPlan::Fresh);
+        let (plan, _) = plan_part_init(Some(1000), Some(&meta), 1000, 100, None);
         assert_eq!(plan, PartInitPlan::Fresh);
     }
 

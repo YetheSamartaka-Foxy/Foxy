@@ -138,14 +138,22 @@ async fn quick_scan_preflight_combined_inner(
             bootstrap_plan: QuickScanBootstrapPlan::None,
         });
     }
+    let mut empty_addon_ids = Vec::new();
     if !empty_addons.is_empty() {
-        let names = db.query_all("SELECT a.name FROM repository_addons ra JOIN addons a ON a.id = ra.addon_id WHERE ra.repository_id = ? AND a.enabled = 1", params![repository.id as i64]).await.ok()?;
-        if !names.is_empty()
-            && names.iter().all(|row| {
-                row.get_string("name")
-                    .is_ok_and(|name| empty_addons.contains(&name.to_lowercase()))
-            })
-        {
+        let enabled_addons = db
+            .query_all(
+                "SELECT a.id, a.name FROM repository_addons ra JOIN addons a ON a.id = ra.addon_id
+                 WHERE ra.repository_id = ? AND a.enabled = 1",
+                params![repository.id as i64],
+            )
+            .await
+            .ok()?;
+        for row in &enabled_addons {
+            if empty_addons.contains(&row.get_string("name").ok()?.to_lowercase()) {
+                empty_addon_ids.push(row.get_i64("id").ok()?);
+            }
+        }
+        if !enabled_addons.is_empty() && empty_addon_ids.len() == enabled_addons.len() {
             return Some(QuickScanPreflightResult {
                 remote_ready: true,
                 bootstrap_plan: QuickScanBootstrapPlan::None,
@@ -220,10 +228,10 @@ async fn quick_scan_preflight_combined_inner(
     let repo_missing_tree = repository.local_checksum.trim().is_empty();
     let repo_missing_content = repository.local_content_hash.trim().is_empty();
 
-    let parts_metadata_ready = context.deferred_part_count() > 0
-        || repository_parts_metadata_exists(&db, repository.id as i64, repo_url, &empty_addons)
-            .await?;
-    if !parts_metadata_ready {
+    let deferred_parts = context.deferred_part_count() > 0;
+    if !repository_file_metadata_ready(&db, repository.id as i64, &empty_addon_ids, deferred_parts)
+        .await?
+    {
         return Some(QuickScanPreflightResult {
             remote_ready: false,
             bootstrap_plan: QuickScanBootstrapPlan::LoadTreeAndRepairMissingChecksums,
@@ -236,21 +244,18 @@ async fn quick_scan_preflight_combined_inner(
         && !repo_missing_tree
         && !repo_missing_content;
     if addon_levels_complete {
-        let fast_path_allowed = parts_metadata_ready;
-        if fast_path_allowed {
-            info!(
-                "Quick scan preflight timings: repo={} outcome=addon_fast_path bootstrap_plan=None repository_query={:.2?} mod_stats={:.2?} file_stats=skipped part_stats=skipped total={:.2?} addons={}",
-                repo_url,
-                repository_query_elapsed,
-                mod_stats_elapsed,
-                preflight_started.elapsed(),
-                mod_count
-            );
-            return Some(QuickScanPreflightResult {
-                remote_ready: true,
-                bootstrap_plan: QuickScanBootstrapPlan::None,
-            });
-        }
+        info!(
+            "Quick scan preflight timings: repo={} outcome=addon_fast_path bootstrap_plan=None repository_query={:.2?} mod_stats={:.2?} file_stats=skipped part_stats=skipped total={:.2?} addons={}",
+            repo_url,
+            repository_query_elapsed,
+            mod_stats_elapsed,
+            preflight_started.elapsed(),
+            mod_count
+        );
+        return Some(QuickScanPreflightResult {
+            remote_ready: true,
+            bootstrap_plan: QuickScanBootstrapPlan::None,
+        });
     }
 
     // Keep this repository-driven query shape; correlated EXISTS is much slower in Turso.
@@ -339,7 +344,6 @@ async fn quick_scan_preflight_combined_inner(
 
     // Use LIMIT 1: readiness needs booleans, not a full part-table scan.
     let part_stats_started = Instant::now();
-    let deferred_parts = context.deferred_part_count() > 0;
     let part_rows_exist = if deferred_parts {
         true
     } else {
@@ -486,52 +490,40 @@ fn probe_log_value(probed: Option<bool>) -> &'static str {
     }
 }
 
-async fn repository_parts_metadata_exists(
+async fn repository_file_metadata_ready(
     db: &FoxyDb,
     repository_id: i64,
-    repo_url: &str,
-    empty_addons: &HashSet<String>,
+    empty_addon_ids: &[i64],
+    deferred_parts: bool,
 ) -> Option<bool> {
     let mut values: Vec<DbValue> = vec![repository_id.into()];
-    let empty_filter = if empty_addons.is_empty() {
+    let empty_filter = if empty_addon_ids.is_empty() {
         String::new()
     } else {
-        values.extend(empty_addons.iter().cloned().map(DbValue::from));
+        values.extend(empty_addon_ids.iter().copied().map(DbValue::from));
         format!(
-            " AND LOWER(a.name) NOT IN ({})",
-            vec!["?"; empty_addons.len()].join(",")
+            " AND a.id NOT IN ({})",
+            vec!["?"; empty_addon_ids.len()].join(",")
         )
     };
-    let missing_file = db.query_one(&format!(
-        "SELECT 1 FROM repository_addons ra JOIN addons a ON a.id = ra.addon_id JOIN addon_files af ON af.addon_id = a.id WHERE ra.repository_id = ? AND a.enabled = 1{empty_filter} AND NOT EXISTS (SELECT 1 FROM subfiles sf WHERE sf.file_id = af.file_id) LIMIT 1"), values).await;
-    match missing_file {
-        Ok(Some(_)) => return Some(false),
-        Ok(None) => {}
+    // A previously disabled addon can have a published checksum before its file list is loaded.
+    let part_filter = if deferred_parts {
+        ""
+    } else {
+        "OR NOT EXISTS (SELECT 1 FROM subfiles sf WHERE sf.file_id = af.file_id)"
+    };
+    let sql = format!(
+        "SELECT 1 FROM repository_addons ra
+         JOIN addons a ON a.id = ra.addon_id
+         LEFT JOIN addon_files af ON af.addon_id = a.id
+         WHERE ra.repository_id = ? AND a.enabled = 1{empty_filter}
+         AND (af.file_id IS NULL {part_filter})
+         LIMIT 1"
+    );
+    match db.query_one(&sql, values).await {
+        Ok(row) => Some(row.is_none()),
         Err(error) => {
             warn!("Could not validate local metadata coverage: {error}");
-            return None;
-        }
-    }
-    match db
-        .query_one(
-            r#"SELECT 1 FROM subfiles
-            WHERE file_id IN (
-                SELECT af.file_id
-                FROM addon_files af
-                JOIN repository_addons ra ON ra.addon_id = af.addon_id
-                WHERE ra.repository_id = ?
-            )
-            LIMIT 1"#,
-            params![repository_id],
-        )
-        .await
-    {
-        Ok(row) => Some(row.is_some()),
-        Err(err) => {
-            warn!(
-                "Failed to probe part metadata for preflight {}: {}",
-                repo_url, err
-            );
             None
         }
     }
@@ -1035,6 +1027,55 @@ mod tests {
     use crate::core::models::model_tree::{FileNode, ModNode, RepositoryNode};
     use crate::core::models::modification_file_part::FoxyModFilePart;
     use crate::core::models::repository::{FoxyMode, FoxyRepository};
+
+    #[tokio::test]
+    async fn local_check_requires_file_metadata_for_newly_enabled_addon() {
+        let context = Arc::new(
+            FoxyContext::new(
+                crate::core::tasks::db_turso::build_test_database().await,
+                reqwest::Client::new(),
+            )
+            .with_target_local_path("R:/Mods/RepoAlpha"),
+        );
+        let db = context.db();
+        for sql in [
+            "INSERT INTO repositories (id, name, remote_url, local_path, remote_checksum, local_checksum, local_content_hash) VALUES (1, 'RepoAlpha', 'https://repo.example.invalid/', 'R:/Mods/RepoAlpha', 'R', 'R', 'BASE')",
+            "INSERT INTO addons (id, name, remote_path, local_path, remote_checksum, local_checksum, local_content_hash, enabled, required) VALUES (1, '@mod_01', 'https://repo.example.invalid/@mod_01', 'R:/Mods/RepoAlpha/@mod_01', 'A', 'A', 'BASE', 1, 1), (2, '@mod_02', 'https://repo.example.invalid/@mod_02', 'R:/Mods/RepoAlpha/@mod_02', 'B', '', 'BASE', 0, 0)",
+            "INSERT INTO repository_addons (repository_id, addon_id) VALUES (1, 1), (1, 2)",
+            "INSERT INTO files (id, name, remote_path, local_path, remote_checksum, local_checksum, local_content_hash, length) VALUES (1, 'a.bin', 'ra', 'R:/Mods/RepoAlpha/@mod_01/a.bin', 'F', 'F', 'BASE', 4)",
+            "INSERT INTO addon_files (addon_id, file_id) VALUES (1, 1)",
+            "INSERT INTO subfiles (file_id, path, remote_checksum, remote_length) VALUES (1, 'a.bin', 'P', 4)",
+        ] {
+            db.execute(sql, params![]).await.unwrap();
+        }
+        let preflight = || async {
+            quick_scan_preflight_for_local_check(context.clone(), "https://repo.example.invalid/")
+                .await
+                .unwrap()
+                .remote_ready
+        };
+        assert!(preflight().await);
+        db.execute(
+            "UPDATE addons SET enabled = 1, name = ? WHERE id = 2",
+            params!["@M\u{00d6}d_02"],
+        )
+        .await
+        .unwrap();
+        assert!(!preflight().await);
+
+        context.record_remote_addon_empty("@M\u{00d6}d_02", true);
+        assert!(preflight().await);
+        context.record_remote_addon_empty("@M\u{00d6}d_02", false);
+
+        for sql in [
+            "INSERT INTO files (id, name, remote_path, local_path, remote_checksum, length) VALUES (2, 'b.bin', 'rb', 'R:/Mods/RepoAlpha/@mod_02/b.bin', 'F', 4)",
+            "INSERT INTO addon_files (addon_id, file_id) VALUES (2, 2)",
+            "INSERT INTO subfiles (file_id, path, remote_checksum, remote_length) VALUES (2, 'b.bin', 'P', 4)",
+        ] {
+            db.execute(sql, params![]).await.unwrap();
+        }
+        assert!(preflight().await);
+    }
 
     #[tokio::test]
     async fn local_check_rejects_partial_metadata_despite_complete_parent_checksums() {

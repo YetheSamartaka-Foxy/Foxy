@@ -798,16 +798,21 @@ impl Foxy {
                         return;
                     }
                 };
-                if let Err(err) = runtime.block_on(
-                crate::core::tasks::download_files::UpdateRollbackSession::cleanup_stale_sessions(
-                    rollback_cleanup_root,
-                    None,
-                ),
-            ) {
-                log::warn!("Rollback startup cleanup failed: {}", err);
-                let _ = recovery_tx.send(Err(err.to_string()));
-                return;
-            }
+                for root in
+                    crate::core::tasks::download_files::UpdateRollbackSession::rollback_roots(
+                        &rollback_cleanup_root,
+                    )
+                {
+                    if let Err(err) = runtime.block_on(
+                        crate::core::tasks::download_files::UpdateRollbackSession::cleanup_stale_sessions(
+                            root, None,
+                        ),
+                    ) {
+                        log::warn!("Rollback startup cleanup failed: {}", err);
+                        let _ = recovery_tx.send(Err(err.to_string()));
+                        return;
+                    }
+                }
                 let _ = recovery_tx.send(Ok(
                     crate::core::tasks::download_files::UpdateRollbackSession::recovery_notices(
                         &recovery_space,

@@ -24,6 +24,22 @@ pub(crate) use rollback::{SharedRollbackSession, UpdateRollbackSession};
 pub(crate) use target_binding::PinnedDownloadTargets;
 
 pub(super) const LARGE_FILE_THRESHOLD: usize = 10 * 1024 * 1024;
+
+/// How a download run transfers its files.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum DownloadTransfer {
+    #[default]
+    Standard,
+    /// Whole-body requests, including after an interrupted response.
+    SingleStream,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RangeRequests {
+    Parallel,
+    Resume,
+    Disabled,
+}
 pub(super) const ATTEMPT_DELAY_MS: u64 = 25;
 pub(super) const ATTEMPT_LIMIT: u8 = 50;
 pub(super) const BUFFERED_WRITE_CAPACITY: usize = 4 * 1024 * 1024;

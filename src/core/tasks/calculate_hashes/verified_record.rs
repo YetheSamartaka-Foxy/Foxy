@@ -469,6 +469,7 @@ fn bytemuck_bytes(words: &[u64; 128]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(words.as_ptr().cast(), size_of_val(words)) }
 }
 
+#[cfg(any(windows, test))]
 fn usn_from_record(bytes: &[u8], len: usize) -> Option<i64> {
     let bytes = bytes.get(..len)?;
     let major = u16::from_le_bytes(bytes.get(4..6)?.try_into().ok()?);
@@ -524,6 +525,7 @@ pub(super) fn capture_identity(path: &Path) -> Option<FileIdentity> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     use crate::core::tasks::calculate_hashes::scheduling::JobParts;
 
     fn part(order: i64, start: u64, len: u64, checksum: &str) -> (usize, FoxyModFilePart) {

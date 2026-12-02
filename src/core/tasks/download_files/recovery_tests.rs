@@ -1,7 +1,7 @@
 use super::bandwidth::AdaptiveBandwidthLimiter;
 use super::metrics::{DownloadMetrics, DownloadSchedulerState};
 use super::transfer::{download_file_ranges, is_download_cancelled_error};
-use super::{DownloadResourceLimits, LARGE_FILE_THRESHOLD};
+use super::{DownloadResourceLimits, LARGE_FILE_THRESHOLD, RangeRequests};
 use crate::core::models::context::FoxyContext;
 use crate::core::models::download_target_file::DownloadTargetFile;
 use std::sync::Arc;
@@ -19,6 +19,7 @@ fn target(url: &str, path: &std::path::Path, size: usize) -> DownloadTargetFile 
         download_local_path: Arc::from(path.to_string_lossy().as_ref()),
         size,
         expected_download_bytes: size,
+        remote_checksum: Arc::from(""),
         download_total: Arc::new(AtomicUsize::new(0)),
         download_cycle: Arc::new(AtomicUsize::new(0)),
     }
@@ -74,6 +75,17 @@ async fn download(
     size: usize,
     cancel_rx: watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
+    download_with_range_requests(context, url, path, size, cancel_rx, RangeRequests::Parallel).await
+}
+
+async fn download_with_range_requests(
+    context: Arc<FoxyContext>,
+    url: &str,
+    path: &std::path::Path,
+    size: usize,
+    cancel_rx: watch::Receiver<bool>,
+    range_requests: RangeRequests,
+) -> anyhow::Result<()> {
     let (_pause_tx, pause_rx) = watch::channel(false);
     download_file_ranges(
         context,
@@ -84,12 +96,111 @@ async fn download(
         pause_rx,
         cancel_rx,
         None,
-        true,
+        range_requests,
         Arc::new(DownloadMetrics::new()),
         scheduler(),
     )
     .await?;
     Ok(())
+}
+
+#[tokio::test]
+async fn single_stream_repair_retries_from_zero_after_a_truncated_body() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/file", listener.local_addr().unwrap());
+    let body = vec![b'n'; RANGE_SIZE];
+    let server = tokio::spawn({
+        let body = body.clone();
+        async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let first = receive_request(&mut stream).await;
+            assert!(!has_range_header(&first));
+            send_truncated_body(&mut stream, body.len()).await;
+            drop(stream);
+
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let second = receive_request(&mut stream).await;
+            if has_range_header(&second) {
+                write_response(&mut stream, "416 Range Not Satisfiable", "", &[]).await;
+            } else {
+                write_response(&mut stream, "200 OK", "", &body).await;
+            }
+            assert!(!has_range_header(&second));
+        }
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("recovered.bin");
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        download_with_range_requests(
+            context().await,
+            &url,
+            &path,
+            body.len(),
+            cancel_rx,
+            RangeRequests::Disabled,
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    server.await.unwrap();
+    assert_eq!(tokio::fs::read(path).await.unwrap(), body);
+    assert!(!directory.path().join("recovered.bin.foxy.part").exists());
+}
+
+#[tokio::test]
+async fn single_stream_repair_stops_when_each_body_is_truncated() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/file", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            assert!(!has_range_header(&receive_request(&mut stream).await));
+            send_truncated_body(&mut stream, RANGE_SIZE).await;
+        }
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("installed.bin");
+    tokio::fs::write(&path, b"previous version").await.unwrap();
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+    let error = tokio::time::timeout(
+        Duration::from_secs(5),
+        download_with_range_requests(
+            context().await,
+            &url,
+            &path,
+            RANGE_SIZE,
+            cancel_rx,
+            RangeRequests::Disabled,
+        ),
+    )
+    .await
+    .expect("truncated bodies must exhaust a bounded retry budget")
+    .unwrap_err();
+    assert!(error.to_string().contains("retry attempts"), "{error:#}");
+    assert_eq!(tokio::fs::read(path).await.unwrap(), b"previous version");
+    server.abort();
+}
+
+fn has_range_header(request: &[u8]) -> bool {
+    String::from_utf8_lossy(request)
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .any(|(name, _)| name.eq_ignore_ascii_case("range"))
+}
+
+async fn send_truncated_body(stream: &mut tokio::net::TcpStream, size: usize) {
+    stream
+        .write_all(
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n")
+                .as_bytes(),
+        )
+        .await
+        .unwrap();
+    stream.write_all(&[b'o'; 4096]).await.unwrap();
+    stream.shutdown().await.unwrap();
 }
 
 async fn serve_transient_failures_then_body(
@@ -358,4 +469,121 @@ async fn cancellation_interrupts_stalled_headers_and_body() {
         assert!(is_download_cancelled_error(&error));
         server.abort();
     }
+}
+
+async fn serve_whole_body_once(listener: tokio::net::TcpListener, body: Vec<u8>) {
+    let (mut stream, _) = listener.accept().await.unwrap();
+    let request = String::from_utf8_lossy(&receive_request(&mut stream).await).to_ascii_lowercase();
+    assert!(
+        !request.contains("range:") || request.contains("range: bytes=0-"),
+        "a leftover part must not be resumed: {request}"
+    );
+    write_response(&mut stream, "200 OK", "", &body).await;
+}
+
+/// A `.foxy.part` left by an interrupted download of an older copy of the file
+/// (shorter, or the same length) must be replaced by the server's bytes, never
+/// completed or promoted as if it were progress on the new copy.
+#[tokio::test]
+async fn a_part_left_by_an_older_copy_of_the_file_is_downloaded_again() {
+    for stale_len in [20_usize, 32] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/file", listener.local_addr().unwrap());
+        let body = vec![b'n'; 32];
+        let server = tokio::spawn(serve_whole_body_once(listener, body.clone()));
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("structures.pbo");
+        let mut part = path.clone().into_os_string();
+        part.push(".foxy.part");
+        tokio::fs::write(&part, vec![b'o'; stale_len])
+            .await
+            .unwrap();
+        let (_cancel_tx, cancel_rx) = watch::channel(false);
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            download(context().await, &url, &path, body.len(), cancel_rx),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        server.await.unwrap();
+        assert_eq!(
+            tokio::fs::read(&path).await.unwrap(),
+            body,
+            "stale part length {stale_len}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn ranged_download_replaces_an_older_short_part_with_legacy_metadata() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/file", listener.local_addr().unwrap());
+    let size = RANGE_SIZE * 2;
+    let server = tokio::spawn(async move {
+        let chunk = vec![b'n'; RANGE_SIZE];
+        for start in [0, RANGE_SIZE] {
+            let mut stream = listener.accept().await.unwrap().0;
+            let request = String::from_utf8(receive_request(&mut stream).await)
+                .unwrap()
+                .to_ascii_lowercase();
+            let end = start + RANGE_SIZE - 1;
+            let expected_range = format!("range: bytes={start}-{end}");
+            assert!(
+                request.lines().any(|line| line == expected_range),
+                "expected the current publication's range {start}-{end}, got {request}"
+            );
+            let headers = format!("Content-Range: bytes {start}-{end}/{size}\r\n");
+            write_response(&mut stream, "206 Partial Content", &headers, &chunk).await;
+        }
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("republished.bin");
+    let file = DownloadTargetFile {
+        remote_checksum: Arc::from("CURRENT"),
+        ..target(&url, &path, size)
+    };
+    let path = path.to_str().unwrap();
+    let part_path = format!("{path}.foxy.part");
+    let meta_path = super::range_scheduler::range_part_meta_path(path);
+    tokio::fs::write(&part_path, vec![b'o'; RANGE_SIZE])
+        .await
+        .unwrap();
+    let legacy_metadata = serde_json::json!({
+        "version": 1,
+        "file_size": RANGE_SIZE,
+        "chunk_size": RANGE_SIZE / 2,
+        "completed": [0],
+    });
+    tokio::fs::write(&meta_path, legacy_metadata.to_string())
+        .await
+        .unwrap();
+
+    let (_pause_tx, pause_rx) = watch::channel(false);
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        download_file_ranges(
+            context().await,
+            &file,
+            &url,
+            path,
+            Arc::new(AdaptiveBandwidthLimiter::from_mbps(None)),
+            pause_rx,
+            cancel_rx,
+            None,
+            RangeRequests::Parallel,
+            Arc::new(DownloadMetrics::new()),
+            scheduler(),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    server.await.unwrap();
+    let installed = tokio::fs::read(path).await.unwrap();
+    assert_eq!(installed.len(), size);
+    assert!(installed.iter().all(|&byte| byte == b'n'));
+    assert!(!tokio::fs::try_exists(part_path).await.unwrap());
+    assert!(!tokio::fs::try_exists(meta_path).await.unwrap());
 }

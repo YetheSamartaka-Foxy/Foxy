@@ -37,6 +37,8 @@ pub mod output;
 #[doc(hidden)]
 pub mod planner;
 #[doc(hidden)]
+pub mod publish_history;
+#[doc(hidden)]
 pub mod published;
 #[doc(hidden)]
 pub mod report;

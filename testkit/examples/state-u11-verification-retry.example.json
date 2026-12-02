@@ -1,0 +1,104 @@
+{
+  "id": "state-u11-verification-retry-ssd",
+  "kind": "perf",
+  "description": "Install v1, corrupt one same-length plain file in the v2 origin while leaving its manifests unchanged, require Download verification retries to fail without replacing v1, then serve coherent v2 and require the pending update to complete.",
+  "build": "release",
+  "harness": "gui",
+  "timeout_s": 600,
+  "origin": {
+    "root": "${RUN_DIR}/origin-v1",
+    "port": 18311,
+    "synthetic": [
+      { "root": "${RUN_DIR}/origin-v1", "seed": 20261152, "mods": 1, "files_per_mod": 1, "file_bytes": 31 },
+      { "root": "${RUN_DIR}/origin-v2-corrupt", "seed": 20261153, "mods": 1, "files_per_mod": 1, "file_bytes": 31 },
+      { "root": "${RUN_DIR}/origin-v2-good", "seed": 20261153, "mods": 1, "files_per_mod": 1, "file_bytes": 31 }
+    ]
+  },
+  "repository": {
+    "name": "RepoAlpha",
+    "address": "http://127.0.0.1:18311/",
+    "path": "${RUN_DIR}/repo-alpha",
+    "space_id": null
+  },
+  "operations": [
+    { "op": "download", "label": "seed-v1", "setup_once": true, "wait_timeout_s": 180 },
+    { "op": "capture-file-state", "label": "installed-v1", "setup_once": true },
+    { "op": "origin-switch", "root": "${RUN_DIR}/origin-v2-corrupt" },
+    {
+      "op": "remote-refresh",
+      "label": "refresh-coherent-v2-manifests",
+      "wait_timeout_s": 180,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 }
+      ]
+    },
+    { "op": "assert-pending-update-count", "minimum": 1, "maximum": 1, "addons": ["@synthetic_000"] },
+    {
+      "op": "write-file",
+      "path": "${RUN_DIR}/origin-v2-corrupt/@synthetic_000/addons/part_00000.bin",
+      "content": "BAD V2 CONTENT 0123456789abcdef",
+      "overwrite_existing": true
+    },
+    {
+      "op": "download",
+      "label": "reject-corrupt-v2-after-verification-retry",
+      "wait_timeout_s": 240,
+      "expect_outcome": "failed-verification",
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 1 },
+        { "path": "breakdown.run_metrics.pipeline_outcome", "equals": "failed-verification" }
+      ]
+    },
+    { "op": "assert-file-state", "label": "installed-v1", "comparison": "equal" },
+    { "op": "assert-pending-update-count", "minimum": 1, "maximum": 1, "addons": ["@synthetic_000"] },
+    { "op": "origin-switch", "root": "${RUN_DIR}/origin-v2-good" },
+    {
+      "op": "remote-refresh",
+      "label": "refresh-good-v2",
+      "wait_timeout_s": 180,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 }
+      ]
+    },
+    { "op": "assert-pending-update-count", "minimum": 1, "maximum": 1, "addons": ["@synthetic_000"] },
+    {
+      "op": "download",
+      "label": "complete-good-v2-update",
+      "wait_timeout_s": 240,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 },
+        { "path": "summary.files_updated", "min": 1 }
+      ]
+    },
+    { "op": "assert-file-state", "label": "installed-v1", "comparison": "different" },
+    { "op": "assert-pending-update-count", "minimum": 0, "maximum": 0 },
+    {
+      "op": "quick-check",
+      "label": "verify-clean-after-repair",
+      "keep_hash_record": true,
+      "wait_timeout_s": 120,
+      "expect": [
+        { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.incomplete_pipelines", "equals": 0 },
+        { "path": "breakdown.run_metrics.failed_syncs", "equals": 0 }
+      ]
+    },
+    { "op": "assert-pending-update-count", "minimum": 0, "maximum": 0 }
+  ],
+  "repetitions": 1,
+  "warmup": false,
+  "guards": {
+    "require_storage_class": "ssd",
+    "require_no_other_foxy": true,
+    "require_clean_worktree": false,
+    "fail_on_db_wipe": true,
+    "max_run_gb": 1,
+    "oracle_command": ["${REPO_ROOT}/target/release/foxy-testkit-oracle.exe", "--repository-path", "${REPOSITORY_PATH}"]
+  }
+}

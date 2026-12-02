@@ -1,5 +1,9 @@
 {
   "name": "Example Repository Space",
+  "generatedBy": {
+    "version": "1.2.4",
+    "commit": "a1b2c3d"
+  },
   "image": "image.png",
   "imageChecksum": "5d41402abc4b2a76b9719d911017c592",
   "icon": "icon.png",

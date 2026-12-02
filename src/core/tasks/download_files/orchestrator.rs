@@ -250,9 +250,12 @@ async fn referenced_patch_artifacts(context: &FoxyContext) -> Option<HashSet<Str
     }
 }
 
+/// `protected_backups` lists the rollback backups a recovery record still names;
+/// `None` leaves every backup alone.
 async fn pre_download_cleanup(
     targets: &[DownloadTargetWithModName],
     referenced_patch_artifacts: Option<&HashSet<String>>,
+    protected_backups: Option<&HashSet<String>>,
 ) {
     let mut parent_dirs: HashSet<&Path> = HashSet::new();
     for target in targets {
@@ -262,7 +265,10 @@ async fn pre_download_cleanup(
     }
 
     let mut cleaned_tmp = 0u64;
-    let mut cleaned_bak = 0u64;
+    let mut cleaned_stale = 0u64;
+    let mut swept_backups = 0usize;
+    let mut swept_backup_bytes = 0u64;
+    let mut kept_backups = 0usize;
     let current_part_paths: HashSet<PathBuf> = targets
         .iter()
         .map(|target| part_path_for_target(&target.download.download_local_path))
@@ -279,10 +285,8 @@ async fn pre_download_cleanup(
         while let Ok(Some(entry)) = entries.next_entry().await {
             let file_name = entry.file_name();
             let name = file_name.to_string_lossy();
-            if name.ends_with(".foxy.tmp")
-                || name.ends_with(".foxy.bak")
-                || name.ends_with(".foxy.part.meta.tmp")
-            {
+            // The rollback session owns backup sidecars, including those for approved removals.
+            if name.ends_with(".foxy.tmp") || name.ends_with(".foxy.part.meta.tmp") {
                 let path = entry.path();
                 if let Ok(meta) = tokio::fs::metadata(&path).await {
                     let size = meta.len();
@@ -291,7 +295,7 @@ async fn pre_download_cleanup(
                             if name.ends_with(".foxy.tmp") {
                                 cleaned_tmp += size;
                             } else {
-                                cleaned_bak += size;
+                                cleaned_stale += size;
                             }
                         }
                         Err(err) => {
@@ -325,10 +329,53 @@ async fn pre_download_cleanup(
                             );
                         }
                     }
-                    cleaned_bak += size;
+                    cleaned_stale += size;
+                }
+            } else if name.ends_with(super::rollback::SIDECAR_BAK_SUFFIX)
+                && let Some(protected) = protected_backups
+            {
+                // A leftover backup is only redundant beside its original; with the
+                // original missing it may be the last copy of an approved removal.
+                let path = entry.path();
+                if protected.contains(&crate::core::utils::content_hash::normalize_path(
+                    &path.to_string_lossy(),
+                )) {
+                    continue;
+                }
+                let base_present = match super::rollback::backup_base_path(&path) {
+                    Some(base) => tokio::fs::symlink_metadata(&base)
+                        .await
+                        .is_ok_and(|meta| meta.is_file()),
+                    None => false,
+                };
+                let Ok(meta) = tokio::fs::symlink_metadata(&path).await else {
+                    continue;
+                };
+                if !base_present || !meta.is_file() {
+                    kept_backups += 1;
+                    continue;
+                }
+                match tokio::fs::remove_file(&path).await {
+                    Ok(()) => {
+                        swept_backups += 1;
+                        swept_backup_bytes += meta.len();
+                    }
+                    Err(err) => warn!(
+                        "Could not remove a leftover rollback backup {}: kind={:?}",
+                        sanitize_log_path(&path),
+                        err.kind()
+                    ),
                 }
             }
         }
+    }
+    if swept_backups > 0 || kept_backups > 0 {
+        info!(
+            "Pre-download cleanup: removed {} leftover rollback backups ({:.1} MB); kept {} that are not a redundant copy beside their original",
+            swept_backups,
+            swept_backup_bytes as f64 / (1024.0 * 1024.0),
+            kept_backups
+        );
     }
 
     // Preserve artifacts referenced by prepared queues so another repository does not fall back to full downloads.
@@ -378,11 +425,11 @@ async fn pre_download_cleanup(
         }
     }
 
-    if cleaned_tmp > 0 || cleaned_bak > 0 {
+    if cleaned_tmp > 0 || cleaned_stale > 0 {
         info!(
-            "Startup cleanup: removed {:.1} MB temp files and {:.1} MB backup/stale files",
+            "Pre-download cleanup: removed {:.1} MB temp files and {:.1} MB stale transfer files",
             cleaned_tmp as f64 / (1024.0 * 1024.0),
-            cleaned_bak as f64 / (1024.0 * 1024.0),
+            cleaned_stale as f64 / (1024.0 * 1024.0),
         );
     }
 }
@@ -445,13 +492,13 @@ async fn cleanup_staged_temp_files(targets: &[DownloadTargetFile]) -> (usize, us
 
 /// Use spawn_blocking for filesystem metadata probes so large target sets do not stall async tasks.
 async fn validate_download_targets(targets: &mut [DownloadTargetWithModName]) {
-    let checks: Vec<(String, usize, usize)> = targets
+    let checks: Vec<(String, usize, Option<String>)> = targets
         .iter()
         .map(|t| {
             (
                 t.download.download_local_path.to_string(),
                 t.download.size,
-                t.download.download_total.load(Ordering::Relaxed),
+                super::range_scheduler::part_identity(&t.download.remote_checksum),
             )
         })
         .collect();
@@ -459,16 +506,16 @@ async fn validate_download_targets(targets: &mut [DownloadTargetWithModName]) {
     let decisions: Vec<DownloadProgressReconcile> = tokio::task::spawn_blocking(move || {
         checks
             .iter()
-            .map(|(path, size, db_downloaded)| {
+            .map(|(path, size, identity)| {
                 let part_path = format!("{}.foxy.part", path);
                 let part_len = std::fs::metadata(&part_path)
                     .ok()
                     .map(|meta| meta.len() as usize);
                 // Trust sidecar completion records over preallocated file length or database progress.
                 let sidecar_completed = RangePartMeta::load_sync(&range_part_meta_path(path))
-                    .filter(|meta| meta.file_size == *size as u64)
+                    .filter(|meta| meta.describes(*size as u64, identity.as_deref()))
                     .map(|meta| meta.completed_bytes() as usize);
-                reconcile_download_progress(*db_downloaded, *size, part_len, sidecar_completed)
+                reconcile_download_progress(*size, part_len, sidecar_completed)
             })
             .collect()
     })
@@ -542,60 +589,31 @@ struct DownloadProgressReconcile {
     remove_part: bool,
 }
 
+/// Decide what an existing `.foxy.part` contributes at the start of a run.
+///
+/// Only a full-length ranged part whose sidecar describes the exact remote file
+/// now downloaded is resumed. Any other part was written for an older or
+/// different copy, or its progress cannot be proven, so it is removed: a
+/// leftover prefix of an earlier version would otherwise be completed into a
+/// file that fails verification.
 fn reconcile_download_progress(
-    db_downloaded: usize,
     file_size: usize,
     part_len: Option<usize>,
     sidecar_completed: Option<usize>,
 ) -> DownloadProgressReconcile {
-    let Some(part_len) = part_len else {
-        return DownloadProgressReconcile {
+    match (part_len, sidecar_completed) {
+        (None, _) => DownloadProgressReconcile {
             download_total: 0,
             remove_part: false,
-        };
-    };
-
-    if part_len == 0 {
-        return DownloadProgressReconcile {
-            download_total: 0,
-            remove_part: true,
-        };
-    }
-
-    // Ranged downloads trust sidecar completion records, not preallocated length or DB progress.
-    if part_len == file_size
-        && let Some(completed) = sidecar_completed
-    {
-        return DownloadProgressReconcile {
+        },
+        (Some(len), Some(completed)) if len == file_size && len > 0 => DownloadProgressReconcile {
             download_total: completed.min(file_size),
             remove_part: false,
-        };
-    }
-
-    if part_len < file_size {
-        // Discard short ranged parts; without a sidecar, part length is the sequential resume offset.
-        if sidecar_completed.is_some() {
-            return DownloadProgressReconcile {
-                download_total: 0,
-                remove_part: true,
-            };
-        }
-        return DownloadProgressReconcile {
-            download_total: part_len,
-            remove_part: false,
-        };
-    }
-
-    if part_len == file_size && db_downloaded >= file_size {
-        return DownloadProgressReconcile {
-            download_total: file_size,
-            remove_part: false,
-        };
-    }
-
-    DownloadProgressReconcile {
-        download_total: 0,
-        remove_part: true,
+        },
+        (Some(_), _) => DownloadProgressReconcile {
+            download_total: 0,
+            remove_part: true,
+        },
     }
 }
 
@@ -881,6 +899,7 @@ pub(crate) async fn download_files(
     operation_id: String,
     telemetry_epoch: Arc<std::sync::OnceLock<std::time::Instant>>,
     pinned_targets: Option<Arc<PinnedDownloadTargets>>,
+    transfer: super::DownloadTransfer,
 ) -> anyhow::Result<DownloadRunReport> {
     info!("Download worker started: op={}", operation_id);
     let rate_limiter = Arc::new(AdaptiveBandwidthLimiter::from_mbps(
@@ -965,7 +984,11 @@ pub(crate) async fn download_files(
     {
         let _phase = metrics.phase("pre_download_cleanup");
         let referenced = referenced_patch_artifacts(&context).await;
-        pre_download_cleanup(&targets, referenced.as_ref()).await;
+        let protected_backups = match rollback_session.as_ref() {
+            Some(session) => session.lock().await.referenced_backups().await,
+            None => None,
+        };
+        pre_download_cleanup(&targets, referenced.as_ref(), protected_backups.as_ref()).await;
     }
     {
         let _phase = metrics.phase("validate_targets");
@@ -1039,15 +1062,17 @@ pub(crate) async fn download_files(
         }
     }
 
-    let supports_range = {
+    let range_requests = {
         let _phase = metrics.phase("range_support_check");
-        if let Some(first_url) = targets
-            .first()
-            .map(|t| t.download.download_remote_url.clone())
+        if transfer == super::DownloadTransfer::SingleStream {
+            info!("Range requests disabled for this run, including transfer retries");
+            super::RangeRequests::Disabled
+        } else if let Some(first) = targets.first()
+            && check_range_support(&context, &first.download.download_remote_url).await
         {
-            check_range_support(&context, &first_url).await
+            super::RangeRequests::Parallel
         } else {
-            false
+            super::RangeRequests::Resume
         }
     };
 
@@ -1312,7 +1337,7 @@ pub(crate) async fn download_files(
                 pause_rx,
                 cancel_rx_clone,
                 rollback_session_clone,
-                supports_range,
+                range_requests,
                 metrics_clone,
                 scheduler_clone,
                 mod_completion_tx_clone,
@@ -1742,6 +1767,85 @@ pub(crate) async fn download_files(
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn rollback_sidecars_survive_download_cleanup() {
+        let dir = tempfile::tempdir().unwrap();
+        let obsolete = dir.path().join("obsolete.pbo");
+        tokio::fs::write(&obsolete, b"original").await.unwrap();
+        let mut rollback = super::super::UpdateRollbackSession::new(
+            dir.path().join("recovery"),
+            "https://repo.example.invalid/",
+        )
+        .await
+        .unwrap();
+        rollback.remove_file(0, &obsolete).await.unwrap();
+        let queued_path = dir.path().join("download.pbo");
+        let stale_temp = dir.path().join("download.pbo.foxy.tmp");
+        tokio::fs::write(&stale_temp, b"partial patch")
+            .await
+            .unwrap();
+        let target = DownloadTargetWithModName {
+            download: DownloadTargetFile {
+                download_local_path: Arc::from(queued_path.to_str().unwrap()),
+                ..Default::default()
+            },
+            mod_id: 1,
+            mod_name: "@mod_01".into(),
+            changed_parts: 0,
+            new_file: true,
+        };
+
+        let protected = rollback.referenced_backups().await.unwrap();
+        pre_download_cleanup(&[target], None, Some(&protected)).await;
+
+        assert!(!stale_temp.exists());
+        rollback.restore_all(None).await.unwrap();
+        assert_eq!(tokio::fs::read(obsolete).await.unwrap(), b"original");
+    }
+
+    #[tokio::test]
+    async fn leftover_backups_are_swept_only_beside_their_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, bytes: &[u8]| std::fs::write(dir.path().join(name), bytes);
+        write("present.pbo", b"current").unwrap();
+        write("present.pbo.foxy.bak", b"old copy").unwrap();
+        write("renamed.pbo", b"current").unwrap();
+        write("renamed.pbo.foxy-Ab12Cd34.foxy.bak", b"old copy").unwrap();
+        write("removed.cfg.foxy.bak", b"only copy").unwrap();
+        let target = DownloadTargetWithModName {
+            download: DownloadTargetFile {
+                download_local_path: Arc::from(dir.path().join("queued.pbo").to_str().unwrap()),
+                ..Default::default()
+            },
+            mod_id: 1,
+            mod_name: "@mod_01".into(),
+            changed_parts: 0,
+            new_file: true,
+        };
+
+        pre_download_cleanup(std::slice::from_ref(&target), None, None).await;
+        assert!(
+            dir.path().join("present.pbo.foxy.bak").exists(),
+            "no record list, no sweep"
+        );
+
+        pre_download_cleanup(&[target], None, Some(&HashSet::new())).await;
+        assert!(!dir.path().join("present.pbo.foxy.bak").exists());
+        assert!(
+            !dir.path()
+                .join("renamed.pbo.foxy-Ab12Cd34.foxy.bak")
+                .exists()
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join("removed.cfg.foxy.bak")).unwrap(),
+            b"only copy"
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join("present.pbo")).unwrap(),
+            b"current"
+        );
+    }
+
     #[test]
     fn staged_temp_paths_use_target_path_suffixes() {
         let paths = staged_temp_paths_for_target("C:\\mods\\addon\\file.pbo");
@@ -1766,82 +1870,32 @@ mod tests {
         assert!(!should_checkpoint_download_progress(100, 100, 100, 64));
     }
 
-    #[test]
-    fn reconcile_progress_resumes_from_partial_part_file() {
-        let decision = reconcile_download_progress(0, 1_000, Some(400), None);
-
-        assert_eq!(
-            decision,
-            DownloadProgressReconcile {
-                download_total: 400,
-                remove_part: false,
-            }
-        );
+    fn reconcile(file_size: usize, part: Option<usize>, sidecar: Option<usize>) -> (usize, bool) {
+        let decision = reconcile_download_progress(file_size, part, sidecar);
+        (decision.download_total, decision.remove_part)
     }
 
     #[test]
-    fn reconcile_progress_removes_preallocated_part_without_sidecar_or_db_progress() {
-        let decision = reconcile_download_progress(400, 1_000, Some(1_000), None);
-
-        assert_eq!(
-            decision,
-            DownloadProgressReconcile {
-                download_total: 0,
-                remove_part: true,
-            }
-        );
+    fn reconcile_progress_without_a_part_starts_from_zero() {
+        assert_eq!(reconcile(1_000, None, None), (0, false));
+        assert_eq!(reconcile(1_000, None, Some(600)), (0, false));
     }
 
     #[test]
-    fn reconcile_progress_keeps_complete_part_with_complete_db_progress() {
-        let decision = reconcile_download_progress(1_000, 1_000, Some(1_000), None);
-
-        assert_eq!(
-            decision,
-            DownloadProgressReconcile {
-                download_total: 1_000,
-                remove_part: false,
-            }
-        );
+    fn reconcile_progress_trusts_only_a_matching_sidecar_for_a_full_length_part() {
+        assert_eq!(reconcile(1_000, Some(1_000), Some(600)), (600, false));
+        assert_eq!(reconcile(1_000, Some(1_000), Some(2_000)), (1_000, false));
     }
 
+    /// A part without a sidecar describing this exact remote file may hold an
+    /// older copy's bytes, so its length is never adopted as progress.
     #[test]
-    fn reconcile_progress_trusts_sidecar_for_preallocated_part() {
-        let decision = reconcile_download_progress(0, 1_000, Some(1_000), Some(600));
-
-        assert_eq!(
-            decision,
-            DownloadProgressReconcile {
-                download_total: 600,
-                remove_part: false,
-            }
-        );
-    }
-
-    #[test]
-    fn reconcile_progress_caps_sidecar_progress_at_file_size() {
-        let decision = reconcile_download_progress(0, 1_000, Some(1_000), Some(2_000));
-
-        assert_eq!(
-            decision,
-            DownloadProgressReconcile {
-                download_total: 1_000,
-                remove_part: false,
-            }
-        );
-    }
-
-    #[test]
-    fn reconcile_progress_removes_short_part_with_sidecar() {
-        let decision = reconcile_download_progress(0, 1_000, Some(400), Some(300));
-
-        assert_eq!(
-            decision,
-            DownloadProgressReconcile {
-                download_total: 0,
-                remove_part: true,
-            }
-        );
+    fn reconcile_progress_removes_every_part_it_cannot_tie_to_the_remote_file() {
+        assert_eq!(reconcile(1_000, Some(400), None), (0, true));
+        assert_eq!(reconcile(1_000, Some(1_000), None), (0, true));
+        assert_eq!(reconcile(1_000, Some(400), Some(300)), (0, true));
+        assert_eq!(reconcile(1_000, Some(2_000), None), (0, true));
+        assert_eq!(reconcile(1_000, Some(0), None), (0, true));
     }
 
     #[test]
@@ -1946,6 +2000,7 @@ mod tests {
                     download_local_path: Arc::from("C:\\mods\\@optre\\addons\\a.pbo"),
                     size: 1_000,
                     expected_download_bytes: 250,
+                    remote_checksum: Arc::from(""),
                     download_total: Arc::new(AtomicUsize::new(0)),
                     download_cycle: Arc::new(AtomicUsize::new(0)),
                 },
@@ -1961,6 +2016,7 @@ mod tests {
                     download_local_path: Arc::from("C:\\mods\\@optre\\addons\\b.pbo"),
                     size: 2_000,
                     expected_download_bytes: 3_000,
+                    remote_checksum: Arc::from(""),
                     download_total: Arc::new(AtomicUsize::new(0)),
                     download_cycle: Arc::new(AtomicUsize::new(0)),
                 },

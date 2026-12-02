@@ -159,15 +159,24 @@ fn main() -> Result<()> {
                 let before = (report && !dry_run)
                     .then(|| report::snapshot(&output))
                     .transpose()?;
-                let pending = if atomic && !dry_run {
+                let generated = if atomic && !dry_run {
                     staging::publish(&output, |stage| {
                         space::cmd_create_space(&config, stage, options)
                     })?
                 } else {
                     space::cmd_create_space(&config, &output, options)?
                 };
+                if !dry_run
+                    && let Err(err) = publish_history::append_create_space(
+                        &output,
+                        &generated.space_checksum,
+                        &generated.repository_checksums,
+                    )
+                {
+                    log::warn!("Could not append history for the published space: {err:#}");
+                }
                 if !no_mod_line_files {
-                    mod_line_files::apply_all(&pending)?;
+                    mod_line_files::apply_all(&generated.pending_updates)?;
                 }
                 if let Some(before) = before {
                     report::print(&report::compare(&before, &report::snapshot(&output)?));
@@ -318,13 +327,16 @@ fn cmd_create(
         .transpose()?;
     configure_thread_pool(options.threads)?;
     let no_mod_line_files = options.no_mod_line_files;
-    let pending = if options.atomic {
+    let generated = if options.atomic {
         staging::publish(output_dir, |stage| run_create(config_path, stage, options))?
     } else {
         run_create(config_path, output_dir, options)?
     };
+    if let Err(err) = publish_history::append_create(output_dir, &generated.checksums) {
+        log::warn!("Could not append history for the published repository: {err:#}");
+    }
     if !no_mod_line_files {
-        mod_line_files::apply_all(std::slice::from_ref(&pending))?;
+        mod_line_files::apply_all(std::slice::from_ref(&generated.pending_update))?;
     }
     if let Some(before) = before {
         report::print(&report::compare(&before, &report::snapshot(output_dir)?));
@@ -332,11 +344,17 @@ fn cmd_create(
     Ok(())
 }
 
+#[derive(Debug)]
+struct CreateResult {
+    pending_update: mod_line_files::PendingUpdate,
+    checksums: artifacts::PublishedChecksums,
+}
+
 fn run_create(
     config_path: &std::path::Path,
     output_dir: &std::path::Path,
     options: CreateOptions<'_>,
-) -> Result<mod_line_files::PendingUpdate> {
+) -> Result<CreateResult> {
     let CreateOptions {
         app_update_url,
         threads,
@@ -431,13 +449,18 @@ fn run_create(
     artifacts::write_mod_manifests(&processed_mods, output_dir, mode)?;
 
     println!("Writing repo.json...");
-    let repo_checksum = artifacts::write_repo_manifests(
+    let checksums = artifacts::write_repo_manifests(
         &config,
         &processed_mods,
         output_dir,
         mode,
         app_update_url,
     )?;
+    let repo_checksum = checksums
+        .compatibility_checksum
+        .as_deref()
+        .unwrap_or(&checksums.checksum)
+        .to_string();
 
     let key_report = if key_collection.enabled {
         let dest = key_collection
@@ -527,9 +550,12 @@ fn run_create(
         "keyConflicts": key_report.as_ref().map(|(_, report)| report.conflicts.clone()).unwrap_or_default(),
     }));
 
-    Ok(mod_line_files::PendingUpdate {
-        files: launch_files,
-        params: launch_params,
+    Ok(CreateResult {
+        pending_update: mod_line_files::PendingUpdate {
+            files: launch_files,
+            params: launch_params,
+        },
+        checksums,
     })
 }
 

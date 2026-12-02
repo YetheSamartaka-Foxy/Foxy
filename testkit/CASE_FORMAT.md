@@ -38,6 +38,11 @@ and before Foxy starts. Paths are relative and cannot traverse outside
 synthetic split settings or a multi-space `games.json`, not for runtime user
 data.
 
+GUI runs use the window state supplied by the case or its config seed. When the
+run has no `window_state.json`, the runner copies `.local/testkit/window_state.json`
+from the checkout if present, then falls back to the normal Foxy window state
+under `%APPDATA%`. Any geometry saved during the run goes into its isolated config.
+
 `config_seed` copies a real Foxy configuration directory into the isolated
 config directory, so a case can measure an already-populated profile - real
 repositories, real spaces, a warm database - instead of a bootstrap. The source
@@ -130,12 +135,24 @@ and `settings` fixture fields described below.
 | `thresholds` | no | `{}` | Per-metric `{min,max}` hard gates |
 | `guards` | no | defaults below | Precondition object |
 | `settings` | no | none | object merged into the generated `settings.json` (a bandwidth cap, a hash profile); ignored with `fixture.files` or a `config_seed` |
-| `origin` | no | none | `{root, port}` served in-process for the run; `delay_ms` holds every response back that long. `truncate_first_responses`, `truncate_after_bytes`, and optional `truncate_path_suffix` create deterministic incomplete-body retries. `burst_after_bytes`, `burst_first_bps`, and `burst_second_bps` pace a `.bin` response across two body phases. |
+| `origin` | no | none | `{root, port}` served in-process for the run. `delay_ms` holds every response back that long. `truncate_first_responses`, `truncate_after_bytes`, and optional `truncate_path_suffix` create deterministic incomplete-body retries. `truncate_whole_responses_only` limits truncation to requests without a Range header. `corrupt_range_path_suffix` alters the first byte of matching ranged GET responses and preserves their length. `burst_after_bytes`, `burst_first_bps`, and `burst_second_bps` pace a `.bin` response across two body phases. |
+
+The generated fixture turns the startup checks off (`auto_recheck_on_launch` and
+`auto_quick_scan_on_launch` are `false` in `settings.json` and on every generated
+repository), although both default to `true` in the app. A case that replays a user's
+startup path sets both flags to `true` in `settings` and on the `repository` object;
+the repository value wins, so `settings` alone leaves the startup check off. With
+the startup checks on, a `close_after_promoted_file` download restarts the app
+inside its own operation, so the restarted process's startup sync becomes its
+last `Pipeline summary` and `expect_outcome` sees that sync instead of the
+cancelled one. Keep close-and-restart operations in a case with the startup
+checks off, as `state-u03-removal-rollback-recovery` does, and cover the startup
+path in a separate case.
 
 Supported operations are `startup`, `ui-walk`, `switch-game-space`,
 `remote-refresh`, `quick-check`, `recheck`, `recheck-integrity`,
 `force-redownload`, `download`, `download-full-files`, `wipe-db`, `mutate`, `restore`,
-`evict-cache`, `origin-switch`, `seed-startup-state`,
+`evict-cache`, `origin-switch`, `seed-startup-state`, `seed-interrupted-update`,
 `acquire-test-file-lock`, `release-test-file-lock`, `write-file`, `cli-command`,
 `replace-test-file-with-directory`, `move-origin-addon-category`,
 `capture-origin-requests`, `assert-origin-requests-unchanged`,
@@ -144,10 +161,24 @@ Supported operations are `startup`, `ui-walk`, `switch-game-space`,
 `assert-config-json`, and `second-process-game-use`.
 `seed-startup-state` stops the
 app, then in the case repository's database ensures a saved pending update (an
-existing row is left as it is) and, when `stale_link` is true, an addon file
+existing row is left as it is; a new row names the addon's first file as modified,
+because an addon entry with no files and no bytes is a legacy cleanup hint that
+Foxy defers to a local check at startup instead of restoring) and, when
+`stale_link` is true, an addon file
 link the published manifest does not list. When `incomplete_parts` is true, it
 also removes part rows for the selected pending addon while preserving file
-rows and installed bytes. It is not ledgered. `origin-switch` makes the running case origin serve the operation's `root`
+rows and installed bytes. It is not ledgered.
+`seed-interrupted-update` (GUI harness) stops the app and writes the update
+recovery record a lost process leaves behind, in the run's default recovery
+folder under the fixed name `1-seededrecovery`, so recovery archives can be
+asserted at `config/games/<space>/interrupted_updates/unrestorable/` and
+`.../unresolved/1-seededrecovery.json`. `files` lists repository files with a
+`state`: `renamed-aside` (moved to its `.foxy.bak` backup before the new file
+arrived), `promoted` (backup holds the original, the file gets different
+bytes) or `backup-lost` (both gone). `restore_requested: true` adds the revert
+intent a closing app records, and `header: "torn"` leaves only the journal
+readable. Pair it with `acquire-test-file-lock` on a backup to make a restore
+fail. It is not ledgered. `origin-switch` makes the running case origin serve the operation's `root`
 from the next request on, on the same listener and port, which models a server
 republishing the repository in place. Every `.json` manifest under the new root gets a fresh
 modification time, as a regenerated repository has, because the origin answers
@@ -234,6 +265,12 @@ the last `Pipeline summary` line in the operation (`early-exit-clean`,
 `cancelled` ones. A sync that fails still clears its busy reason and returns a
 summary, so a sync-path case must assert `failed_pipelines` equals 0 or it
 passes on a failure the user would have seen as an error dialog.
+`incomplete_pipelines` counts `incomplete-*` outcomes (`incomplete-integrity`,
+`incomplete-local-metadata`), which the user also sees as "Verification is
+incomplete". `failed_syncs` counts the app's own `Repository sync finished: ...
+success=false` verdicts, including failures that end before any `Pipeline
+summary` line is written (a Download that stops in its pre-transfer check did
+exactly that). An update-flow case asserts all three are 0.
 
 `ui-walk` runs an array of driver `steps` - the same command objects a UX case
 uses - as one measured operation, and requires the GUI harness. A UX case
@@ -436,6 +473,11 @@ threshold is not reached before `wait_timeout_s`, the operation fails instead
 of recording a false hash-stage cancellation. The observed trigger fraction is
 saved as `summary.cancel_trigger_hash_progress` beside the usual
 `summary.cancel_quiescent_ms`.
+
+A measured Download can set an exact `failed-*` pipeline `expect_outcome` for a
+fault-injection case. The run checks the outcome and its explicit assertions, and
+skips the payload-count gate and oracle for that operation. Use the next successful
+Download to verify the final payload with the oracle.
 `kill_after_s` on a GUI sync operation stops the process that many seconds
 after it reports busy, without a cooperative cancel, and the next operation
 starts the app again. The killed row has no pipeline outcome.
@@ -507,7 +549,8 @@ The testkit-only shared-path intent refuses to run without
 path resolves outside it. These operations are intended for synthetic recovery
 and queue cases, never for a live profile.
 
-`cli-command` runs one allowlisted config-pack/extra-file, profile, addon-query or offline Workshop CLI
+`cli-command` runs one allowlisted config-pack/extra-file, profile, addon-query, addon selection
+(`addon set --repo-name <name> --addon <addon> --enabled true|false`) or offline Workshop CLI
 command as a separate Foxy process. The runner always supplies its run-local
 `--config-dir` and `--json`; case arguments cannot override either setting.
 Every file argument must be listed in `path_arguments`, whose indexes are

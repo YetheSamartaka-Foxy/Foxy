@@ -1,3 +1,24 @@
+# 1.2.4
+## Added
+- Server admins can add an optional `description` for each repository when generating `repository_space.json` with `create-space`. Foxy shows descriptions in the **Available repositories** list, on repository pages, and in sidebar tooltips. The space filter also searches descriptions.
+- The Arma 3 Eden Editor launch warning lets you choose which additional or external addons to load for that launch. The list has a visible scroll bar and a hint in every bundled language.
+- The server CLI records its version and source commit in the `generatedBy` field of repository and repository-space manifests. It also keeps a history of successful publications and their checksums beside the output directory. Foxy logs the generator information alongside checksums when it fetches addon manifests.
+
+## Changed
+- The client CLI lists download destinations that need approval. For `repo sync --mode download` and `repo force-redownload`, use `--approve-linked-targets` to approve listed junctions and symlinks, and `--approve-storage-change` to approve listed storage-device changes. Completed syncs include `linked_targets` and any recovery or shared-file `notices` in their JSON output.
+- On Windows without a pagefile, **Auto** memory pressure also checks how much memory Windows can still allocate. Foxy can reduce how many files it checks or downloads at once even when some RAM is still free. Windows logs show the commit limit and how much remains available.
+
+## Fixed
+- Foxy checks the current published file's identity before reusing a partial download. Files that fail verification are downloaded again in full, with a retry from the beginning if a single-stream repair loses its connection. If verification still fails after retries, Foxy restores previous files where possible and keeps the update pending.
+- Foxy can recover from an interrupted update even if an addon folder was deleted. It keeps needed recovery backups and shows a localized notice when it redownloads files it could not restore. If a program holds a file open, Foxy leaves that removal pending and continues with the other approved removals.
+- Updates rebuild incomplete download plans during the same run and can reuse verified parts of local files when the published version is larger. Local checks flag missing file lists for newly enabled addons so you can fetch them with **Refresh**.
+- Confirmed missing files appear in update results. The integrity warning focuses on problems that prevent Foxy from reading files or saving verification results.
+- Folder layout and path casing warnings now look for files with matching names and sizes at unexpected paths. Temporary download and lock files are ignored, so interrupted downloads can resume without a false layout warning.
+- If a repository that shares files is unreachable, Foxy names it in a localized warning and checks against its last known checksums. Compatible files can update, and Foxy keeps files that the unreachable repository may still need. In a repository space, incompatible shared files or overlaps without a usable checksum still block the update.
+- Arma 3 server joins give full addon names priority over abbreviations and shortened names, and distinguish compatibility addons from their base mods. If a required addon is missing from this installation, Foxy can suggest an installed copy from another repository.
+- Arma 3 server joins read Creator DLC requirements more reliably. Foxy includes each addon folder once in the launch command, even if it is selected in both the repository and **External Addons**.
+- The client CLI accepts `--enabled true` and `--enabled false` for `addon set` and `game reforger set`. The bare `--enabled` flag still enables the addon.
+
 # 1.2.3
 ## Added
 - Install or update Foxy with one command on Windows, Linux, and macOS. Running the command again updates your copy and keeps saved repositories, settings, and databases. The README and User Guide list every install option and how to remove Foxy.
