@@ -1,7 +1,7 @@
 ### i18n Conventions
 
 - **`src/ui/locales/en.json` is the single source of truth.** All other locale files are translations derived from it. When adding or changing UI text, update `en.json` only unless the user explicitly asks for non-English translations.
-- Do not update non-English locale files for new or changed English UI text unless explicitly requested. Translation coverage, fallback cleanup, and new-language work are separate localization tasks.
+- Do not update non-English locale files for new or changed English UI text unless explicitly requested.
 - Never translate from one non-English locale to another. Use `en.json` for every explicitly requested target locale.
 - Use the i18n helpers for all user-facing text: `self.t(...)`, `self.t_fmt(...)` in `Foxy` impls, or `tr(...)`, `tr_fmt(...)` where needed.
 - Keep translation keys stable and readable. English phrase keys are the current repo standard.
@@ -16,10 +16,10 @@ Use parser-based JSON handling for audits and merge decisions. Avoid broad forma
 For any non-English locale change:
 
 1. Load root `AGENTS.md`, this file, and nested `AGENTS.md` files for the edited subtree.
-2. Confirm the user explicitly requested translation/localization work, then identify whether the task is new key coverage, new language creation, or exact-English fallback cleanup.
-3. Translate values from `en.json`, preserving placeholders and technical terms.
-4. Validate JSON parsing, placeholder preservation, and translation coverage.
-5. Run the i18n checker before handoff.
+2. Confirm the user requested localization work. Use the [locale translator skill](../skills/foxy-locale-translator/SKILL.md) for new translations, fallback cleanup, and one-off contextual audits.
+3. Translate the current English values. Establish the UI role and meaning from the caller for short, ambiguous, technical, or consequential text, and include that context in the translation batch.
+4. Review the changed translations for meaning, especially action versus status, the consequences of destructive actions, and consistency with nearby labels and Help.
+5. Run the i18n checker to validate JSON, placeholders, and key coverage. Treat the semantic review as a separate check.
 
 Do not trust PowerShell console rendering for non-ASCII locale content. It may show `?` or mojibake while the file is valid UTF-8. Prefer parser/checker results, or print escaped output when inspecting exact values.
 
@@ -57,7 +57,7 @@ To list every non-English value that still equals `en.json` as a locale-apply sh
 
 By default, add or change new UI text only in `src/ui/locales/en.json`. Do not fan those keys out to non-English locale files unless the request explicitly includes translation coverage for those locales.
 
-When translating a specific batch of newly added or changed `en.json` keys, write those exact keys to a temporary UTF-8 text file, one key per line. Use `\n` in the file when a JSON key contains a newline escape.
+When translating a specific batch of newly added or changed `en.json` keys, write those exact keys to a temporary UTF-8 text file, one key per line. Write each actual line break as the two characters `\n` in that file. For a key with escapes, compare the decoded JSON key with the string passed to the i18n helper.
 
 For multi-locale batches, prefer the `locale-apply` helper binary instead of hand-editing every locale file:
 
@@ -87,14 +87,15 @@ Locale JSON files are large enough that whole-file translation in one pass is sl
 
 - Batch size: about 25 keys.
 - Source: always read from `src/ui/locales/en.json`.
-- Output: temporary files like `src/ui/locales/{code}_batch_{NN}.json`.
+- Output: temporary translation maps under `.local/`.
 - Merge: combine batches in key order, parse the result as JSON, then delete temp files.
 - Validation: run placeholder audits and the i18n checker after merge.
 
 Each batch prompt must include:
 
 - Target language code and name.
-- Exact key or line range from `en.json`.
+- Exact keys and their current English values from `en.json`.
+- Feature, UI role, and relevant caller or Help context, including what placeholders represent and how adjacent actions differ.
 - Output as JSON shaped for the `locale-apply` binary: `{ "locale": { "English key": "translated value" } }`.
 - Instruction to preserve all `{placeholder}` tokens exactly.
 - Instruction to keep technical terms unchanged: Arma 3, Arma Reforger, Total War: WARHAMMER III, Steam, Steam Workshop, GitHub, BLAKE3, MD5, Foxy, Swifty, TeamSpeak 3, TS3, WGPU, Glow.
@@ -138,7 +139,7 @@ When adding a new language:
   ```
 
 - For changed-key batches, pass `--require-translated-key-file changed-keys.txt`.
-- For exact-English fallback cleanup, pass `--audit-changed-since HEAD`.
+- For selective corrections, contextual audits, and exact-English fallback cleanup, pass `--audit-changed-since HEAD`.
 - Run `git diff --check` before final handoff.
 - For docs-only convention changes, no Rust build or test run is required.
 - The checker allows a `.one` translation to retain `{count}` when the English key has `{count}` but its `.one` value omits it. Some locales select `.one` for counts beyond 1, so the localized count can still be necessary. All other named placeholders must match the English value.

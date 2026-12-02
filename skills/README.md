@@ -6,7 +6,7 @@ The maintained workflows live here. Codex discovers thin loaders in `.agents/ski
 | --- | --- |
 | [foxy-rust-change](foxy-rust-change/SKILL.md) | Rust implementation, compiler feedback, crate selection, and focused validation |
 | [foxy-agent-maintenance](foxy-agent-maintenance/SKILL.md) | Instructions, discovery loaders, paired agent roles, and metadata checks |
-| [foxy-locale-translator](foxy-locale-translator/SKILL.md) | Requested localization, placeholders, UTF-8, and fallback cleanup |
+| [foxy-locale-translator](foxy-locale-translator/SKILL.md) | Contextual translation, one-off semantic audits, and locale validation |
 | [foxy-gui-driver](foxy-gui-driver/SKILL.md) | Desktop snapshots, screenshots, input, accessibility, and FPS inspection |
 | [foxy-testkit](foxy-testkit/SKILL.md) | Isolated UX/performance cases, calibration, ledger, and regression evidence |
 

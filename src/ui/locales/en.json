@@ -844,7 +844,7 @@
     "Downloading {done}/{total} files ({done_size} / {total_size})":  "Downloading {done}/{total} files ({done_size} / {total_size})",
     "Downloading {done}/{total} files ({done_size} / {total_size}) - {pct}":  "Downloading {done}/{total} files ({done_size} / {total_size}) - {pct}",
     "Downloading {name}":  "Downloading {name}",
-    "Force redownload {name}?\\nThis will remove local files and re-download the repository.":  "Force redownload {name}?\nThis will remove local files and re-download the repository.",
+    "Force redownload {name}?\nThis will remove local files and re-download the repository.":  "Force redownload {name}?\nThis will remove local files and re-download the repository.",
     "Address":  "Address",
     "days":  "days",
     "0 = unlimited":  "0 = unlimited",

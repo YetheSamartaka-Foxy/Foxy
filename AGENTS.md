@@ -50,7 +50,7 @@ Keep this file as the compact root router. Put detailed conventions in `conventi
 - Specialized workflows are indexed by category in `skills/README.md`: diagnosis/reproduction, sync/database integrity, performance, desktop interaction, and platform/release work. Select the matching skill for its evidence and verification contract; keep the shared driver and testkit mechanics in their existing skills.
 - UI layout, app state, widgets, palette, fonts, or egui interaction: `conventions/UI_CONVENTIONS.md` and `src/ui/AGENTS.md`.
 - Agentic GUI automation, semantic UI snapshots, screenshots, FPS probes, simulated scroll/click/key input, or Codex/Claude desktop driver work: `skills/foxy-gui-driver/SKILL.md`, then `conventions/UI_CONVENTIONS.md` and `src/ui/AGENTS.md` if UI code changes are needed.
-- User-facing text, locales, pluralization, RTL, i18n checker changes, or exact-English fallback cleanup: `skills/foxy-locale-translator/SKILL.md` and `conventions/i18n_CONVENTIONS.md`.
+- User-facing text, contextual translations and one-off locale audits, pluralization, RTL, or i18n checker changes: `skills/foxy-locale-translator/SKILL.md` and `conventions/i18n_CONVENTIONS.md`.
 - Accessibility, keyboard flow, focus, status/error clarity, contrast, or CLI readability: `conventions/ACCESSIBILITY_CONVENTIONS.md`.
 - CLI commands, flags, output contracts, `--json`, `--dry-run`, or destructive actions: `conventions/CLI_CONVENTIONS.md`.
 - Core, the Turso data layer (the `src/core/db/` seam, `tasks/db_turso.rs`), schema, transactions, filesystem/network safety, or sync tasks: `conventions/CORE_CONVENTIONS.md` and `src/core/AGENTS.md`.

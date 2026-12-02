@@ -1,19 +1,23 @@
 # 1.2.4
 ## Added
-- The server CLI stamps repository and repository-space manifests with its version and source commit. Foxy records that information when fetching addon manifests, and the server tool keeps a history of successful publications next to the output folder.
-- Repository spaces can give each repository a short description. Foxy shows it under the repository in the space's Available repositories list, on the repository's page, and when you hover the repository in the sidebar, and the space's filter field searches it. Server tool: `create-space` accepts an optional `description` for each repository and publishes it in `repository_space.json`. Spaces without descriptions keep their existing checksum.
+- Server admins can add an optional `description` for each repository when generating `repository_space.json` with `create-space`. Foxy shows descriptions in the **Available repositories** list, on repository pages, and in sidebar tooltips. The space filter also searches descriptions.
+- The Arma 3 Eden Editor launch warning lets you choose which additional or external addons to load for that launch. The list has a visible scroll bar and a hint in every bundled language.
+- The server CLI records its version and source commit in the `generatedBy` field of repository and repository-space manifests. It also keeps a history of successful publications and their checksums beside the output directory. Foxy logs the generator information alongside checksums when it fetches addon manifests.
 
 ## Changed
-- The client CLI lists linked folders and storage changes that need approval before a download and gives separate flags for each approval.
-- Translated the interrupted-update notice, the shared-file refresh warning, and the editor's addon selection hint into every bundled language.
-- On Windows computers without a pagefile, Auto memory pressure also checks how much memory Windows can still give to programs, so checks and downloads work on fewer files at once before Windows starts refusing memory, even while some RAM still looks free. The log records this commit limit and what is left of it instead of a misleading swap figure.
+- The client CLI lists download destinations that need approval. For `repo sync --mode download` and `repo force-redownload`, use `--approve-linked-targets` to approve listed junctions and symlinks, and `--approve-storage-change` to approve listed storage-device changes. Completed syncs include `linked_targets` and any recovery or shared-file `notices` in their JSON output.
+- On Windows without a pagefile, **Auto** memory pressure also checks how much memory Windows can still allocate. Foxy can reduce how many files it checks or downloads at once even when some RAM is still free. Windows logs show the commit limit and how much remains available.
 
 ## Fixed
-- Foxy discards staged download data from an older publication. It retries checksum failures automatically, including a whole-file transfer that restarts from byte zero after a dropped connection. If recovery runs out of attempts, Foxy restores the previous files where possible and keeps the update pending.
-- Interrupted updates preserve recovery backups and redownload managed files that could not be restored. A file held open by the game no longer prevents cleanup of the other approved removals.
-- Repository updates rebuild incomplete download plans in the same action. Newly enabled addons fetch their missing file metadata before updating, and the check distinguishes missing files from files whose integrity could not be verified.
-- If a repository sharing an addon cannot be reached, Foxy can check the shared files against that repository's last known publication and shows which repositories could not be refreshed.
-- The editor launch dialog keeps the external addons you select for that launch. Server joins handle required addons and Creator DLC metadata correctly and avoid duplicate launch entries.
+- Foxy checks the current published file's identity before reusing a partial download. Files that fail verification are downloaded again in full, with a retry from the beginning if a single-stream repair loses its connection. If verification still fails after retries, Foxy restores previous files where possible and keeps the update pending.
+- Foxy can recover from an interrupted update even if an addon folder was deleted. It keeps needed recovery backups and shows a localized notice when it redownloads files it could not restore. If a program holds a file open, Foxy leaves that removal pending and continues with the other approved removals.
+- Updates rebuild incomplete download plans during the same run and can reuse verified parts of local files when the published version is larger. Local checks flag missing file lists for newly enabled addons so you can fetch them with **Refresh**.
+- Confirmed missing files appear in update results. The integrity warning focuses on problems that prevent Foxy from reading files or saving verification results.
+- Folder layout and path casing warnings now look for files with matching names and sizes at unexpected paths. Temporary download and lock files are ignored, so interrupted downloads can resume without a false layout warning.
+- If a repository that shares files is unreachable, Foxy names it in a localized warning and checks against its last known checksums. Compatible files can update, and Foxy keeps files that the unreachable repository may still need. In a repository space, incompatible shared files or overlaps without a usable checksum still block the update.
+- Arma 3 server joins give full addon names priority over abbreviations and shortened names, and distinguish compatibility addons from their base mods. If a required addon is missing from this installation, Foxy can suggest an installed copy from another repository.
+- Arma 3 server joins read Creator DLC requirements more reliably. Foxy includes each addon folder once in the launch command, even if it is selected in both the repository and **External Addons**.
+- The client CLI accepts `--enabled true` and `--enabled false` for `addon set` and `game reforger set`. The bare `--enabled` flag still enables the addon.
 
 # 1.2.3
 ## Added
