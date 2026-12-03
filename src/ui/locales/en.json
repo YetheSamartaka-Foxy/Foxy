@@ -1842,6 +1842,7 @@
     "Checking...":  "Checking...",
     "Downloading installer...":  "Downloading installer...",
     "Verifying installer integrity...":  "Verifying installer integrity...",
+    "Verify":  "Verify",
     "Installer downloaded and verified.":  "Installer downloaded and verified.",
     "Foxy will close and the installer will run. After installation, Foxy will restart automatically.":  "Foxy will close and the installer will run. After installation, Foxy will restart automatically.",
     "Install and Restart":  "Install and Restart",

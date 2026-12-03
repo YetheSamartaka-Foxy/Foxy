@@ -217,7 +217,7 @@ impl Foxy {
                             ui.with_layout(
                                 egui::Layout::centered_and_justified(egui::Direction::TopDown),
                                 |ui| {
-                                    let yes_btn = self.add_repair_primary_button(
+                                    let yes_btn = self.add_success_primary_button(
                                         ui,
                                         tr("Yes, Wipe Database"),
                                         !sync_active,

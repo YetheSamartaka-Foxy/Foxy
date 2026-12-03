@@ -145,7 +145,12 @@ impl Foxy {
                                     .find(|c| c.version == *ver_str)
                                     .cloned();
                                 if let Some(cl) = cl {
-                                    render_single_changelog(ui, &cl, self);
+                                    if !cl.date.is_empty() {
+                                        ui.label(
+                                            RichText::new(&cl.date).color(self.color_text_dim()),
+                                        );
+                                    }
+                                    self.render_changelog_sections(ui, &cl);
                                 }
                             } else if let Some(info) = info {
                                 self.fetch_single_changelog(
@@ -198,42 +203,5 @@ impl Foxy {
                     ui.add_space(4.0);
                 }
             });
-    }
-
-    pub(super) fn render_changelogs_list(&self, ui: &mut Ui) {
-        let mut sorted: Vec<&ChangelogVersion> = self.app_update_changelogs.iter().collect();
-        sorted.sort_by(|a, b| {
-            let va = semver::Version::parse(&a.version).ok();
-            let vb = semver::Version::parse(&b.version).ok();
-            match (vb, va) {
-                (Some(b), Some(a)) => b.cmp(&a),
-                _ => std::cmp::Ordering::Equal,
-            }
-        });
-
-        for cl in sorted {
-            render_single_changelog(ui, cl, self);
-            ui.add_space(8.0);
-        }
-    }
-}
-
-fn render_single_changelog(ui: &mut Ui, cl: &ChangelogVersion, app: &Foxy) {
-    ui.label(
-        RichText::new(format!("v{}", cl.version))
-            .strong()
-            .color(app.color_primary_accent()),
-    );
-
-    if !cl.date.is_empty() {
-        ui.label(RichText::new(&cl.date).color(app.color_text_dim()));
-    }
-
-    for section in &cl.sections {
-        ui.add_space(4.0);
-        ui.label(RichText::new(&section.title).strong());
-        for item in &section.items {
-            ui.add(Label::new(format!("- {}", item)).wrap());
-        }
     }
 }

@@ -61,7 +61,7 @@ impl Foxy {
                 ui.add_space(12.0);
 
                 wipe_clicked = self
-                    .add_repair_primary_button(
+                    .add_success_primary_button(
                         ui,
                         self.t("Wipe database and continue"),
                         !sync_active,
@@ -192,9 +192,9 @@ impl Foxy {
 
         let mut update_clicked = false;
         let mut later_clicked = false;
-        let window_frame = self.danger_modal_chrome(ctx);
+        let window_frame = self.success_modal_chrome(ctx);
 
-        egui::Window::new(self.danger_modal_title(self.t("Foxy update available")))
+        egui::Window::new(RichText::new(self.t("Foxy update available")).strong())
             .frame(window_frame)
             .title_frame(window_frame)
             .title_bar(true)
@@ -203,7 +203,7 @@ impl Foxy {
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .default_width(540.0)
             .show(ctx, |ui| {
-                self.render_danger_callout(
+                self.render_update_callout(
                     ui,
                     self.t(
                         "A newer version of Foxy is available. Updating keeps you compatible with repository servers and brings the latest fixes.",
@@ -217,7 +217,7 @@ impl Foxy {
                                 "Installed version: v{version}",
                                 &[("version", current_version.clone())],
                             ))
-                            .color(self.color_error()),
+                            .color(self.color_text_gray()),
                         );
                         ui.label("  ->  ");
                         ui.label(
@@ -225,7 +225,7 @@ impl Foxy {
                                 "New version: v{version}",
                                 &[("version", latest_version.clone())],
                             ))
-                            .color(self.color_text_normal())
+                            .color(self.color_success())
                             .strong(),
                         );
                     });
@@ -233,7 +233,7 @@ impl Foxy {
                 ui.add_space(14.0);
 
                 update_clicked = self
-                    .add_danger_primary_button(ui, self.t("View update"), true)
+                    .add_success_primary_button(ui, self.t("View update"), true)
                     .clicked();
 
                 ui.vertical_centered(|ui| {

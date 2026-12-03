@@ -15,12 +15,30 @@ impl Foxy {
         RichText::new(title).color(self.color_error()).strong()
     }
 
+    pub(crate) fn success_modal_chrome(&self, ctx: &egui::Context) -> Frame {
+        self.modal_window_chrome(ctx)
+            .stroke(Stroke::new(2.0, self.color_success()))
+    }
+
     pub(crate) fn render_danger_callout(&self, ui: &mut Ui, message: String) {
-        let danger = self.color_error();
+        self.render_prompt_callout(ui, message, self.color_error(), Self::paint_danger_glyph);
+    }
+
+    pub(crate) fn render_update_callout(&self, ui: &mut Ui, message: String) {
+        self.render_prompt_callout(ui, message, self.color_success(), Self::paint_update_glyph);
+    }
+
+    fn render_prompt_callout(
+        &self,
+        ui: &mut Ui,
+        message: String,
+        accent: Color32,
+        paint_glyph: fn(&mut Ui, f32, Color32),
+    ) {
         let glyph_size = egui::TextStyle::Body.resolve(ui.style()).size * 2.4;
         Frame::new()
-            .fill(Self::blend_color(self.color_card_bg(), danger, 0.14))
-            .stroke(Stroke::new(1.0, danger))
+            .fill(Self::blend_color(self.color_card_bg(), accent, 0.14))
+            .stroke(Stroke::new(1.0, accent))
             .corner_radius(CornerRadius::same(8))
             .inner_margin(Margin::same(12))
             .show(ui, |ui| {
@@ -31,7 +49,7 @@ impl Foxy {
                     egui::Layout::left_to_right(egui::Align::TOP)
                 };
                 ui.with_layout(row_layout, |ui| {
-                    Self::paint_danger_glyph(ui, glyph_size, danger);
+                    paint_glyph(ui, glyph_size, accent);
                     ui.add_space(10.0);
                     ui.vertical(|ui| {
                         ui.add(
@@ -47,23 +65,8 @@ impl Foxy {
             });
     }
 
-    /// The recommended destructive action receives keyboard focus so Enter confirms it.
-    pub(crate) fn add_danger_primary_button(
-        &self,
-        ui: &mut Ui,
-        label: String,
-        enabled: bool,
-    ) -> Response {
-        self.add_prompt_primary_button(
-            ui,
-            label,
-            enabled,
-            self.color_action_destructive(),
-            self.color_error(),
-        )
-    }
-
-    pub(crate) fn add_repair_primary_button(
+    /// The recommended action receives keyboard focus so Enter confirms it.
+    pub(crate) fn add_success_primary_button(
         &self,
         ui: &mut Ui,
         label: String,
@@ -140,5 +143,24 @@ impl Foxy {
             egui::FontId::proportional(size * 0.62),
             palette::contrast_text_on(color),
         );
+    }
+
+    pub(crate) fn paint_update_glyph(ui: &mut Ui, size: f32, color: Color32) {
+        let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(size), Sense::hover());
+        let painter = ui.painter();
+        let center = rect.center();
+        let radius = size / 2.0;
+        painter.circle_filled(center, radius, color);
+        let ink = Stroke::new((size * 0.09).max(1.5), palette::contrast_text_on(color));
+        let tip = center - egui::vec2(0.0, radius * 0.5);
+        painter.line_segment([center + egui::vec2(0.0, radius * 0.5), tip], ink);
+        painter.add(egui::Shape::line(
+            vec![
+                center + egui::vec2(-radius * 0.38, -radius * 0.08),
+                tip,
+                center + egui::vec2(radius * 0.38, -radius * 0.08),
+            ],
+            ink,
+        ));
     }
 }

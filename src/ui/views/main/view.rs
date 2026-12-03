@@ -190,7 +190,7 @@ impl Foxy {
                         crate::core::tasks::app_update::UpdateCheckStatus::Available(_)
                     ) {
                         ui.add_space(4.0);
-                        let update_fill = self.color_action_destructive();
+                        let update_fill = self.color_success_muted();
                         let update_btn = ui.add(
                             Button::new(
                                 RichText::new(format!("\u{2B06} {}", self.t("Update")))
@@ -199,10 +199,11 @@ impl Foxy {
                                     .color(self.color_text_on(update_fill)),
                             )
                             .fill(update_fill)
-                            .stroke(egui::Stroke::new(1.0, self.color_error()))
+                            .stroke(egui::Stroke::new(1.0, self.color_success()))
                             .corner_radius(egui::CornerRadius::same(6))
                             .min_size(Vec2::new(0.0, footer_icon_button_size.y - 4.0)),
                         );
+                        Self::focus_outline(ui, &update_btn);
                         ui.add_space(4.0);
                         if update_btn.hovered() {
                             ui.ctx().output_mut(Foxy::set_pointing_cursor_output);
