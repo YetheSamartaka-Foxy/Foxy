@@ -610,8 +610,9 @@ impl Foxy {
         self.save_repositories();
     }
 
-    /// Creator DLCs to enable (the server runs them, the repository does not)
-    /// and to disable (enabled here, not run by the server). Both start ticked.
+    /// Creator DLCs to enable (the server runs them, the repository does not,
+    /// and `repo.json` does not list them in `dlcCompatContent`) and to disable
+    /// (enabled here, not run by the server). Both start ticked.
     pub(crate) fn join_preflight_dlc_changes(
         effective: &Repository,
         server_app_ids: &[u32],
@@ -627,7 +628,13 @@ impl Foxy {
                 name: dlc.name,
                 selected: true,
             };
-            if server_runs && !enabled {
+            if server_runs
+                && !enabled
+                && !effective
+                    .dlc_compat_content
+                    .iter()
+                    .any(|code| code == dlc.code)
+            {
                 to_enable.push(change);
             } else if !server_runs && enabled {
                 to_disable.push(change);
@@ -2107,6 +2114,21 @@ mod tests {
         assert_eq!(codes(&to_enable), vec!["ws"]);
         assert_eq!(codes(&to_disable), vec!["gm"]);
         assert!(to_enable.iter().chain(&to_disable).all(|dlc| dlc.selected));
+    }
+
+    #[test]
+    fn dlc_changes_skip_enabling_dlcs_the_repository_ships_compat_data_for() {
+        let repository = Repository {
+            dlc_compat_content: vec!["rf".to_string()],
+            ..Repository::default()
+        };
+
+        let (to_enable, to_disable) =
+            Foxy::join_preflight_dlc_changes(&repository, &[2_647_760, 1_681_170]);
+
+        let codes = to_enable.iter().map(|dlc| dlc.code).collect::<Vec<_>>();
+        assert_eq!(codes, vec!["ws"]);
+        assert!(to_disable.is_empty());
     }
 
     #[test]

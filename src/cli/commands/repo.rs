@@ -13,8 +13,9 @@ use crate::core::tasks::purge_repository::purge_repository_db_only_by_url_and_pa
 use crate::ui::app::Foxy;
 use crate::ui::types::{
     Repository, RepositoryServer, apply_repo_client_parameters,
-    apply_repo_dlc_content_from_repo_json, apply_repo_game_build, repo_json_dlc_content_value,
-    repo_json_game_build, sanitize_repository_paths, sanitize_user_path,
+    apply_repo_dlc_content_from_repo_json, apply_repo_game_build, repo_json_dlc_compat_content,
+    repo_json_dlc_content_value, repo_json_game_build, sanitize_repository_paths,
+    sanitize_user_path,
 };
 use reqwest::blocking::get;
 use serde_json::{Value, json};
@@ -527,6 +528,7 @@ fn populate_repo_from_remote_metadata(
         apply_repo_dlc_content_from_repo_json(repo, value);
     }
     apply_repo_game_build(repo, repo_json_game_build(&json));
+    repo.dlc_compat_content = repo_json_dlc_compat_content(&json);
 
     Ok(())
 }

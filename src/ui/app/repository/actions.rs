@@ -15,8 +15,8 @@ use crate::ui::i18n::tr;
 use crate::ui::types::{
     Repository, RepositoryServer, RepositorySpace, RepositorySpaceEntry,
     apply_repo_client_parameters, apply_repo_dlc_content_from_repo_json, apply_repo_game_build,
-    merge_remote_addon_categories, repo_json_dlc_content_value, repo_json_game_build,
-    sanitize_user_path,
+    merge_remote_addon_categories, repo_json_dlc_compat_content, repo_json_dlc_content_value,
+    repo_json_game_build, sanitize_user_path,
 };
 
 /// Shared HTTP client for repository-metadata fetches. A bounded timeout keeps
@@ -1216,6 +1216,8 @@ impl Foxy {
                 &mut self.repository_view_state.repositories[repo_index],
                 repo_json_game_build(&json),
             );
+            self.repository_view_state.repositories[repo_index].dlc_compat_content =
+                repo_json_dlc_compat_content(&json);
 
             let updated_repo = self.repository_view_state.repositories[repo_index].clone();
             if !updated_repo.icon_image_checksum.is_empty() {

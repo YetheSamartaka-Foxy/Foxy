@@ -168,6 +168,11 @@ pub struct Repository {
     pub servers: Vec<RepositoryServer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game_build: Option<RepositoryGameBuild>,
+    /// Creator DLC codes from `repo.json` `dlcCompatContent`: the server reports
+    /// them, but the repository ships compatibility data, so Join never
+    /// suggests enabling them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dlc_compat_content: Vec<String>,
 
     /// The Arma 3 player profile name to use for this repository.
     /// None = use the auto-detected active profile (or default).
@@ -296,6 +301,7 @@ impl Default for Repository {
             external_addon_client_side: Vec::new(),
             servers: Vec::new(),
             game_build: None,
+            dlc_compat_content: Vec::new(),
             arma3_profile: None,
 
             icon_image_path: String::new(),
