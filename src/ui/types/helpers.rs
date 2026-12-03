@@ -184,6 +184,26 @@ pub fn repo_json_dlc_content_value(json: &Value) -> Option<&Value> {
         .find_map(|(key, value)| key.eq_ignore_ascii_case("requiredDLCs").then_some(value))
 }
 
+/// Creator DLC codes in `repo.json` `dlcCompatContent` (object or code list),
+/// in the canonical DLC order. Unknown codes are dropped.
+pub fn repo_json_dlc_compat_content(json: &Value) -> Vec<String> {
+    let listed = |code: &str| match json.get("dlcCompatContent") {
+        Some(Value::Object(map)) => map.iter().any(|(key, value)| {
+            key.trim().eq_ignore_ascii_case(code) && value.as_bool() == Some(true)
+        }),
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|item| item.trim().eq_ignore_ascii_case(code)),
+        _ => false,
+    };
+    crate::core::arma3_server_query::ARMA3_CREATOR_DLCS
+        .iter()
+        .filter(|dlc| listed(dlc.code))
+        .map(|dlc| dlc.code.to_string())
+        .collect()
+}
+
 pub fn apply_repo_dlc_content_from_repo_json(repo: &mut Repository, value: &Value) {
     let (mut csla, mut ef, mut gm, mut rf, mut spe, mut vn, mut ws) =
         (false, false, false, false, false, false, false);

@@ -188,6 +188,7 @@ Key points:
 - **Images** (`iconImagePath`, `repoImagePath`) resolve relative to `basePath`. If found, they are copied to the output and their SHA-1 checksums are written into `repo.json`.
 - If the client still shows a placeholder, check that the generated `repo.json` has a non-empty `repoImagePath` and `repoImageChecksum` and that the published image is reachable. A source image is not published unless its path is configured. Add `"repoImagePath": "repo.png"` to the generator config with `repo.png` under `basePath`, regenerate, and refresh the repository in Foxy.
 - **`dlcContent`** lists the Arma 3 Creator DLCs the repository uses (see [DLC content](#dlc-content)).
+- **`dlcCompatContent`** lists Creator DLCs the server reports but the repository already ships compatibility data for, so clients are not asked to enable them on Join (see [DLC content](#dlc-content)).
 - **`modLineFiles`** lists server launch scripts to keep in step with the generated launch line (see [Server Launch Line and Keys](#server-launch-line-and-keys)).
 
 ### Step 3: Build the repository
@@ -767,6 +768,7 @@ Platform keys are `windows-x86_64`, `linux-x86_64`, and `linux-aarch64`. The cli
 | `repoImagePath` | string | no | `""` | Repository banner (relative to `basePath`) |
 | `clientParameters` | string | no | `""` | Launch parameters suggested to clients |
 | `dlcContent` | object or array | no | omitted | Arma 3 Creator DLCs the repository uses |
+| `dlcCompatContent` | object or array | no | omitted | Creator DLCs covered by compatibility data in the repository |
 | `modLineFiles` | array | no | `[]` | Launch scripts whose launch parameters are rewritten (relative to the config file) |
 | `repoBasicAuthentication` | object | no | empty | HTTP Basic Auth credentials for protected repositories |
 | `version` | string | no | `"3.2.0.0"` | Repository protocol version |
@@ -832,6 +834,7 @@ When set, Foxy clients send HTTP Basic Auth headers with every request to this r
 | `version` | Repository protocol version |
 | `servers` | Game server entries |
 | `dlcContent` | Full Creator DLC object (omitted when not configured) |
+| `dlcCompatContent` | Full Creator DLC object (omitted when not configured) |
 
 `clientSide` appears on a mod entry only when it is `true`.
 
@@ -905,6 +908,14 @@ The config accepts that object form or a shorthand list of the enabled codes:
 Both produce the full object in `repo.json`. Valid codes are `csla` (CSLA Iron Curtain), `ef` (Expeditionary Forces), `gm` (Global Mobilization), `rf` (Reaction Forces), `spe` (Spearhead 1944), `vn` (S.O.G. Prairie Fire), and `ws` (Western Sahara). An unknown code fails config parsing instead of being dropped. Omit `dlcContent` to leave it out of `repo.json`.
 
 The enabled codes also lead the printed `-mod=` server line. Players apply the selection through **Auto apply repo.json DLC content** in Foxy, and when they join a server Foxy offers to match the Creator DLCs that server actually runs.
+
+Some servers load standalone compatibility data that reports itself as a Creator DLC, for example a Reaction Forces compatibility mod for players who do not own the DLC. Foxy would then offer to enable the full Creator DLC on Join. List those codes in `dlcCompatContent` (same object or list form and codes as `dlcContent`) and Foxy will not offer to enable them:
+
+```json
+"dlcCompatContent": ["rf"]
+```
+
+`dlcCompatContent` does not add anything to the `-mod=` line, does not change the player's own DLC toggles, and still lets Foxy offer to disable other Creator DLCs the server does not run.
 
 ---
 

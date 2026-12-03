@@ -41,6 +41,15 @@
     "vn": false,
     "ws": false
   },
+  "dlcCompatContent": {
+    "csla": false,
+    "ef": false,
+    "gm": false,
+    "rf": true,
+    "spe": false,
+    "vn": false,
+    "ws": false
+  },
   "repoBasicAuthentication": {
     "username": "",
     "password": ""

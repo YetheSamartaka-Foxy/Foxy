@@ -3,9 +3,9 @@ use super::{
     RepositorySpace, RepositorySpaceEntry, SettingsViewState, additional_folder_alias_key,
     apply_repo_client_parameters, apply_repo_dlc_content_from_repo_json, has_launch_param_token,
     merge_remote_addon_categories, merge_remote_addon_list, normalize_loaded_repository,
-    push_arma3_profile_launch_args, repo_json_dlc_content_value, sanitize_external_addons,
-    sanitize_repository_space_paths, sanitize_settings_paths, selected_creator_dlc_codes,
-    set_launch_param_token, split_additional_launch_params,
+    push_arma3_profile_launch_args, repo_json_dlc_compat_content, repo_json_dlc_content_value,
+    sanitize_external_addons, sanitize_repository_space_paths, sanitize_settings_paths,
+    selected_creator_dlc_codes, set_launch_param_token, split_additional_launch_params,
 };
 use crate::core::arma3_profiles::Arma3Profile;
 use serde_json::json;
@@ -1063,6 +1063,17 @@ fn swifty_required_dlcs_enable_creator_dlc_flags() {
     apply_repo_dlc_content_from_repo_json(&mut repo, repo_json_dlc_content_value(&json).unwrap());
     assert!(repo.ws);
     assert!(!repo.gm);
+}
+
+#[test]
+fn repo_json_dlc_compat_content_reads_both_forms_in_canonical_order() {
+    let list = json!({"dlcCompatContent": [" WS ", "rf", "apex", 7]});
+    assert_eq!(repo_json_dlc_compat_content(&list), vec!["rf", "ws"]);
+
+    let object = json!({"dlcCompatContent": {"rf": true, "gm": false}});
+    assert_eq!(repo_json_dlc_compat_content(&object), vec!["rf"]);
+
+    assert!(repo_json_dlc_compat_content(&json!({"dlcContent": ["rf"]})).is_empty());
 }
 
 #[test]

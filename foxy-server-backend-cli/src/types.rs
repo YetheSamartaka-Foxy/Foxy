@@ -148,6 +148,10 @@ pub struct RepoConfig {
     pub servers: Vec<ServerEntry>,
     #[serde(rename = "dlcContent", default)]
     pub dlc_content: Option<DlcContent>,
+    /// Creator DLCs the server reports but the repository already ships
+    /// compatibility data for, so clients do not suggest enabling them.
+    #[serde(rename = "dlcCompatContent", default)]
+    pub dlc_compat_content: Option<DlcContent>,
     /// Launch scripts or server configs whose existing launch parameters are
     /// rewritten with the generated line. Relative entries resolve from the
     /// directory of the config file that lists them.
@@ -261,7 +265,7 @@ impl<'de> Deserialize<'de> for DlcContent {
 
 fn unknown_dlc_code<'de, D: serde::Deserializer<'de>>(code: &str) -> D::Error {
     serde::de::Error::custom(format!(
-        "unknown dlcContent code \"{}\": expected one of {}",
+        "unknown Creator DLC code \"{}\": expected one of {}",
         code,
         DLC_CODES.join(", ")
     ))
@@ -337,6 +341,8 @@ pub struct RepoJson {
     pub servers: Vec<ServerEntry>,
     #[serde(rename = "dlcContent", skip_serializing_if = "Option::is_none")]
     pub dlc_content: Option<DlcContent>,
+    #[serde(rename = "dlcCompatContent", skip_serializing_if = "Option::is_none")]
+    pub dlc_compat_content: Option<DlcContent>,
     #[serde(rename = "gameBuild", skip_serializing_if = "Option::is_none")]
     pub game_build: Option<GameBuildJson>,
 }
@@ -680,6 +686,37 @@ mod tests {
     }
 
     #[test]
+    fn dlc_compat_content_parses_separately_from_dlc_content() {
+        let json = r#"{
+            "repoName": "Test",
+            "basePath": "/mods",
+            "dlcContent": ["gm"],
+            "dlcCompatContent": ["rf"]
+        }"#;
+        let config: RepoConfig = serde_json::from_str(json).unwrap();
+        let dlc = config.dlc_content.unwrap();
+        let compat = config.dlc_compat_content.unwrap();
+        assert!(dlc.gm && !dlc.rf);
+        assert!(compat.rf && !compat.gm);
+    }
+
+    #[test]
+    fn dlc_compat_content_rejects_unknown_code() {
+        let json = r#"{
+            "repoName": "Test",
+            "basePath": "/mods",
+            "dlcCompatContent": ["apex"]
+        }"#;
+        let err = serde_json::from_str::<RepoConfig>(json)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("unknown Creator DLC code"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
     fn dlc_content_rejects_unknown_code() {
         let json = r#"{
             "repoName": "Test",
@@ -690,7 +727,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            err.contains("unknown dlcContent code"),
+            err.contains("unknown Creator DLC code"),
             "unexpected error: {err}"
         );
     }
@@ -743,6 +780,7 @@ mod tests {
             version: "3.2.0.0".to_string(),
             servers: vec![],
             dlc_content: None,
+            dlc_compat_content: None,
             game_build: None,
         };
         let json = serde_json::to_string(&repo).unwrap();
@@ -774,9 +812,11 @@ mod tests {
                 spe: true,
                 ..DlcContent::default()
             }),
+            dlc_compat_content: None,
             game_build: None,
         };
         let json = serde_json::to_string(&repo).unwrap();
+        assert!(!json.contains("dlcCompatContent"));
         assert!(json.contains(r#""dlcContent":{"csla":false"#));
         assert!(json.contains(r#""spe":true"#));
     }
@@ -802,6 +842,7 @@ mod tests {
             version: "3.2.0.0".to_string(),
             servers: vec![],
             dlc_content: None,
+            dlc_compat_content: None,
             game_build: None,
         };
         let json = serde_json::to_string(&repo).unwrap();
@@ -849,6 +890,7 @@ mod tests {
             version: "3.2.0.0".to_string(),
             servers: vec![],
             dlc_content: None,
+            dlc_compat_content: None,
             game_build: None,
         };
         assert!(!serde_json::to_string(&repo).unwrap().contains("\"game\""));

@@ -593,7 +593,7 @@ If extra files cannot be prepared, choose **Retry**, **Continue for this launch*
 When you join an Arma 3 server, Foxy reads what the server reports and can:
 - match server requirements against local addon names, including common abbreviations, and let you choose when multiple addons match,
 - warn when the server needs addons that you have locally but disabled for this launch, and offer **Save enabled addons for future launches** (checked by default when disabled required addons are listed) so re-enabling them persists to your active profile, and
-- offer to **match the server's Creator DLCs**: enable the Creator DLCs the server requires and disable enabled ones it does not use, for that launch only.
+- offer to **match the server's Creator DLCs**: enable the Creator DLCs the server requires and disable enabled ones it does not use, for that launch only. A repository can mark Creator DLCs it covers with compatibility data (`dlcCompatContent`), and Foxy does not offer to enable those.
 
 ### How each game launches
 

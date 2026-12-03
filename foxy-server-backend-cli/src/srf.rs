@@ -246,6 +246,7 @@ pub fn write_repo_json(
         version: config.version.clone(),
         servers: config.servers.clone(),
         dlc_content: config.dlc_content,
+        dlc_compat_content: config.dlc_compat_content,
         game_build: config.game_build.as_ref().map(|build| GameBuildJson {
             mod_name: build.mod_name.clone(),
             executable: build.executable.clone(),
@@ -436,6 +437,7 @@ mod tests {
                 battle_eye: false,
             }],
             dlc_content: None,
+            dlc_compat_content: None,
             game_build: None,
         };
 
@@ -480,6 +482,7 @@ mod tests {
             version: "3.2.0.0".to_string(),
             servers: vec![],
             dlc_content: None,
+            dlc_compat_content: None,
             game_build: None,
         };
 

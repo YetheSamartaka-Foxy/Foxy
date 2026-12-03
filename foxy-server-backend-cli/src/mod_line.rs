@@ -123,6 +123,11 @@ pub fn game_config_warnings(config: &RepoConfig, sources: &[ResolvedMod]) -> Vec
             "dlcContent lists Arma 3 Creator DLCs; {game} has none and Foxy ignores it"
         ));
     }
+    if config.dlc_compat_content.is_some() {
+        warnings.push(format!(
+            "dlcCompatContent lists Arma 3 Creator DLCs; {game} has none and Foxy ignores it"
+        ));
+    }
     let client_side: Vec<&str> = sources
         .iter()
         .filter(|m| m.client_side)
