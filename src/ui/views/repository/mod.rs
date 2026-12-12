@@ -115,6 +115,7 @@ pub(super) enum RepositoryServerContextAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RepositoryMissionContextAction {
     OpenFolder,
+    CopyPath,
     OpenInEditor,
     RemoveDependencies,
     Duplicate,

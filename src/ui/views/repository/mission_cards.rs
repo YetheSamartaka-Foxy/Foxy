@@ -461,6 +461,10 @@ impl Foxy {
                                     tr("Open folder"),
                                 ),
                                 ContextMenuItem::new(
+                                    RepositoryMissionContextAction::CopyPath,
+                                    tr("Copy path"),
+                                ),
+                                ContextMenuItem::new(
                                     RepositoryMissionContextAction::OpenInEditor,
                                     tr("Launch Editor"),
                                 )
@@ -492,6 +496,16 @@ impl Foxy {
                                     mission.display_name.as_str(),
                                     mission.path.as_path(),
                                 );
+                            }
+                            Some(RepositoryMissionContextAction::CopyPath) => {
+                                new_selection = Some(RepositorySelection::Mission(*index));
+                                if let Ok(path) = std::path::absolute(&mission.path)
+                                    && let Some(path) = path.to_str()
+                                {
+                                    ui.ctx().copy_text(path.to_owned());
+                                } else {
+                                    self.show_error_toast(tr("Failed to copy to clipboard."));
+                                }
                             }
                             Some(RepositoryMissionContextAction::OpenInEditor) => {
                                 new_selection = Some(RepositorySelection::Mission(*index));

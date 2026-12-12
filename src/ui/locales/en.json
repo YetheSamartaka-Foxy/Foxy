@@ -1918,6 +1918,7 @@
     "If launch fails or the wrong addons load, verify the selected profile in Repository Settings and check that addon paths and DLC toggles are correct.":  "If launch fails or the wrong addons load, verify the selected profile in Repository Settings and check that addon paths, UTF-8 profile/mission names, and DLC toggles are correct.",
     "If startup logs mention Vulkan layers such as VK_LAYER_bandicam_helper, update or disable Bandicam and other screen-capture overlays, then restart Foxy.":  "If startup logs mention Vulkan layers such as VK_LAYER_bandicam_helper, update or disable Bandicam and other screen-capture overlays, then restart Foxy. If WGPU crashes are detected, Foxy stores a recovery marker and can auto-switch to Glow on next launch, then shows a notice so you can review renderer settings.",
     "Log files are stored in the Foxy config directory under the logs folder. On Windows this is typically %APPDATA%\\Foxy\\logs.":  "Log files are stored in the Foxy config directory under the logs folder. On Windows this is typically %APPDATA%\\Foxy\\logs. Foxy cleans up logs older than 90 days and keeps up to 16 recent log files.",
+    "Copy path": "Copy path",
     "Duplicate mission": "Duplicate mission",
     "Delete mission": "Delete mission",
     "Remove dependencies": "Remove dependencies",
