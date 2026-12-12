@@ -27,6 +27,7 @@ dist/
 
 # Data
 data/
+!/vendor/egui/src/data/
 download_context.*
 download_context/
 database.db*
