@@ -192,10 +192,13 @@ pub(crate) fn statement_verb(sql: &str) -> &'static str {
 fn first_keyword<'a>(sql: &str, keywords: &[&'a str]) -> Option<&'a str> {
     let mut best: Option<(usize, &str)> = None;
     for word in keywords {
-        if let Some(at) = find_word(sql, word)
-            && best.is_none_or(|(known, _)| at < known)
-        {
-            best = Some((at, word));
+        if let Some(at) = find_word(sql, word) {
+            if at == 0 {
+                return Some(word);
+            }
+            if best.is_none_or(|(known, _)| at < known) {
+                best = Some((at, word));
+            }
         }
     }
     best.map(|(_, word)| word)
@@ -400,6 +403,16 @@ mod tests {
             "create"
         );
         assert_eq!(statement_label("PRAGMA journal_mode"), "pragma");
+    }
+
+    #[test]
+    fn statement_verb_keeps_the_earliest_whole_keyword() {
+        assert_eq!(statement_verb("select 'INSERT'"), "SELECT");
+        assert_eq!(statement_verb("  select 'INSERT'"), "SELECT");
+        assert_eq!(
+            statement_verb("WITH update_log AS (SELECT 1) INSERT INTO items VALUES (1)"),
+            "SELECT"
+        );
     }
 
     #[test]

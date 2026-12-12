@@ -42,7 +42,7 @@ set "OUTPUT_SUFFIX=-prerelease-%COMMIT_HASH%"
 if not exist dist mkdir dist
 
 echo [1/2] Building Windows pre-release...
-cargo build --release --features prerelease --target x86_64-pc-windows-msvc -p Foxy
+cargo build --release --locked --features prerelease --target x86_64-pc-windows-msvc -p Foxy
 if errorlevel 1 (
     echo Error: Windows pre-release build failed.
     popd
@@ -57,8 +57,16 @@ if errorlevel 1 (
     exit /b 1
 )
 
+set "FOXY_INSTALLER_PATH=dist\Foxy-%APP_VERSION%-setup%OUTPUT_SUFFIX%.exe"
+powershell.exe -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; $path = $env:FOXY_INSTALLER_PATH; $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant(); Set-Content -LiteralPath ($path + '.sha256') -Value ($hash + '  ' + [IO.Path]::GetFileName($path) + [char]10) -Encoding Ascii -NoNewline"
+if errorlevel 1 (
+    echo Error: Windows installer checksum failed.
+    popd
+    exit /b 1
+)
+
 echo.
-echo Built installer: dist\Foxy-%APP_VERSION%-setup%OUTPUT_SUFFIX%.exe
+echo Built installer: %FOXY_INSTALLER_PATH%
 
 popd
 endlocal

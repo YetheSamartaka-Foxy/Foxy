@@ -79,9 +79,9 @@ fn windows_version(path: &Path) -> Option<ExecutableVersion> {
         return None;
     }
     let mut observed = None;
-    for translation in translations.chunks_exact(4) {
-        let language = u16::from_le_bytes(translation[..2].try_into().ok()?);
-        let codepage = u16::from_le_bytes(translation[2..].try_into().ok()?);
+    for &[lang_lo, lang_hi, codepage_lo, codepage_hi] in translations.as_chunks::<4>().0 {
+        let language = u16::from_le_bytes([lang_lo, lang_hi]);
+        let codepage = u16::from_le_bytes([codepage_lo, codepage_hi]);
         let key = format!("\\StringFileInfo\\{language:04x}{codepage:04x}\\ProductVersion");
         let Some(value) = query_version(&block, &key, 2) else {
             continue;
@@ -90,8 +90,11 @@ fn windows_version(path: &Path) -> Option<ExecutableVersion> {
             return None;
         }
         let wide = value
-            .chunks_exact(2)
-            .map(|part| u16::from_le_bytes([part[0], part[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes)
             .collect::<Vec<_>>();
         let Some((&0, text)) = wide.split_last() else {
             return None;

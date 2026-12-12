@@ -1,7 +1,7 @@
 param(
     [string]$RemoteHost,
     [string]$RemoteRepoPath,
-    [string]$OutputDir = "dist"
+    [string]$OutputDir = "dist/macos"
 )
 
 $ErrorActionPreference = "Stop"
@@ -59,9 +59,7 @@ function Quote-Sh {
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $changelog = Join-Path $repoRoot "CHANGELOG.md"
 $appVersion = Get-AppVersion -Changelog $changelog
-$artifactName = "Foxy-$appVersion-macos-arm64.dmg"
 $localOutputDir = Join-Path $repoRoot $OutputDir
-$localOutput = Join-Path $localOutputDir $artifactName
 
 $isMacOS = [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform(
     [System.Runtime.InteropServices.OSPlatform]::OSX
@@ -83,21 +81,28 @@ if ($RemoteHost) {
     }
 
     $quotedRemoteRepoPath = Quote-Sh $RemoteRepoPath
-    $remoteOutput = "$RemoteRepoPath/dist/$artifactName"
-    $quotedRemoteOutput = Quote-Sh $remoteOutput
-
     Write-Host "[1/2] Building macOS installer on $RemoteHost..."
     Invoke-Checked `
         -Command { ssh $RemoteHost "cd $quotedRemoteRepoPath && chmod +x scripts/build-macos-installer.sh && ./scripts/build-macos-installer.sh" } `
         -Description "Remote macOS installer build"
 
-    Write-Host "[2/2] Copying macOS dmg to $localOutput..."
-    Invoke-Checked `
-        -Command { scp "${RemoteHost}:$quotedRemoteOutput" $localOutput } `
-        -Description "macOS dmg copy"
-
-    Write-Host ""
-    Write-Host "Built installer: $localOutput"
+    Write-Host "[2/2] Copying macOS installers and checksums to $localOutputDir..."
+    foreach ($arch in @('arm64', 'x86_64')) {
+        $artifactName = "Foxy-$appVersion-macos-$arch.dmg"
+        foreach ($name in @($artifactName, "$artifactName.sha256")) {
+            $remoteOutput = "$RemoteRepoPath/dist/macos/$name"
+            Invoke-Checked `
+                -Command { scp "${RemoteHost}:$remoteOutput" (Join-Path $localOutputDir $name) } `
+                -Description "macOS artifact copy"
+        }
+        $localOutput = Join-Path $localOutputDir $artifactName
+        $expected, $fileName = (Get-Content -LiteralPath "$localOutput.sha256" -Raw).Trim() -split '\s+', 2
+        $actual = (Get-FileHash -LiteralPath $localOutput -Algorithm SHA256).Hash
+        if ($actual -ne $expected -or $fileName -cne $artifactName) {
+            throw "macOS checksum mismatch for $artifactName."
+        }
+        Write-Host "Built installer: $localOutput"
+    }
     exit 0
 }
 

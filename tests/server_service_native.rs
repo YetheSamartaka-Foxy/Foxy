@@ -721,7 +721,7 @@ fn assert_process_has_no_desktop_environment(pid: u32) -> io::Result<()> {
     ];
     for entry in bytes.split(|byte| *byte == 0) {
         let key = entry.split(|byte| *byte == b'=').next().unwrap_or_default();
-        if forbidden.iter().any(|name| key == *name) {
+        if forbidden.contains(&key) {
             return Err(io::Error::other(
                 "Foreground service inherited desktop session variables",
             ));

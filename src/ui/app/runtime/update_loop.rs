@@ -574,14 +574,18 @@ impl Foxy {
             polls.stop(&mut self.frame_cost);
             return;
         }
-        self.poll_backend_progress();
+        if close_waits_for_worker {
+            self.poll_backend_progress();
+        }
         if self.startup_tasks_started && self.client_db_admission.allows() {
             self.start_automatic_profile_backups(&ctx);
         }
         self.poll_linked_target_preview_results();
         self.poll_hash_evidence_retry();
         self.poll_retained_file_task_results();
-        self.poll_finished_backend_worker();
+        if close_waits_for_worker {
+            self.poll_finished_backend_worker();
+        }
         if self.client_db_admission.allows() {
             self.process_pending_integrity_recheck();
         }
@@ -607,8 +611,7 @@ impl Foxy {
         }
 
         if self.client_db_admission.allows() && !self.pending_repo_metadata_refresh.is_empty() {
-            let indices: Vec<usize> = self.pending_repo_metadata_refresh.drain(..).collect();
-            for idx in indices {
+            for idx in std::mem::take(&mut self.pending_repo_metadata_refresh) {
                 self.update_repository_from_url(idx, &ctx);
             }
         }
@@ -1160,6 +1163,29 @@ impl eframe::App for Foxy {
             self.poll_agent_gui(ctx);
             self.poll_server_draft_task();
             self.sync_app_mode_navigation();
+
+            // A minimized or occluded window can run logic without painting.
+            if (self.backend_worker.is_some() || self.backend_progress_rx.is_some())
+                && self.configuration_recovery_error.is_none()
+                && self.pending_game_space_switch.is_none()
+                && !self.client_worker_handoff_active
+                && self.close_requested_at.is_none()
+                && !ctx.input(|input| input.viewport().close_requested())
+            {
+                let polls = SectionTimer::start(FrameSection::Polls);
+                self.poll_backend_progress();
+                self.poll_finished_backend_worker();
+                let progress_pending = self
+                    .backend_progress_rx
+                    .as_ref()
+                    .is_some_and(|receiver| !receiver.is_empty());
+                let worker_pending =
+                    self.backend_worker.is_some() && self.backend_progress_rx.is_none();
+                if progress_pending || worker_pending {
+                    ctx.request_repaint_after(crate::ui::app::progress_frame_interval());
+                }
+                polls.stop(&mut self.frame_cost);
+            }
         }
         if (ctx.input(|input| input.viewport().close_requested())
             || self.close_requested_at.is_some())

@@ -52,7 +52,7 @@ fn lane_id(lane: &str, measured_utc: &str, values: &Value) -> String {
     let digest = blake3::hash(serde_json::to_string(values).unwrap_or_default().as_bytes());
     format!(
         "{lane}-{}-{}",
-        &measured_utc[..10].replace('-', ""),
+        measured_utc[..10].replace('-', ""),
         &digest.to_hex()[..8]
     )
 }

@@ -37,11 +37,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7.0.1
       - name: Install Rust toolchain
         run: |
-          rustup toolchain install 1.96.0 --profile minimal --component rustfmt --component clippy
-          rustup default 1.96.0
+          rustup toolchain install --no-self-update --profile minimal --component rustfmt --component clippy
       - name: Check helper formatting
         run: cargo fmt --manifest-path tools/agent-check/Cargo.toml -- --check
       - name: Lint helper

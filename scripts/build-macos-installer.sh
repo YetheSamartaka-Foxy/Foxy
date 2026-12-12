@@ -21,21 +21,9 @@ if [ -z "$APP_VERSION" ]; then
     echo "Error: Could not read release version from CHANGELOG.md." >&2
     exit 1
 fi
-TARGET="aarch64-apple-darwin"
 APP_NAME="Foxy"
-BINARY="target/$TARGET/release/Foxy"
-OUTPUT="dist/Foxy-${APP_VERSION}-macos-arm64.dmg"
-
-mkdir -p dist
-
-echo "[1/2] Building macOS release for $TARGET..."
-cargo build --release --target "$TARGET"
-
-echo "[2/2] Building macOS dmg..."
-if [ ! -f "$BINARY" ]; then
-    echo "Error: Foxy binary not found: $BINARY" >&2
-    exit 1
-fi
+OUTPUT_DIR="dist/macos"
+mkdir -p "$OUTPUT_DIR"
 
 TMPDIR="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR"' EXIT
@@ -43,10 +31,15 @@ trap 'rm -rf "$TMPDIR"' EXIT
 DMG_ROOT="$TMPDIR/dmg-root"
 APP_BUNDLE="$DMG_ROOT/$APP_NAME.app"
 CONTENTS="$APP_BUNDLE/Contents"
+ICONSET="$TMPDIR/Foxy.iconset"
 
-mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
-cp "$BINARY" "$CONTENTS/MacOS/$APP_NAME"
-chmod +x "$CONTENTS/MacOS/$APP_NAME"
+mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources" "$ICONSET"
+for size in 16 32 128 256 512; do
+    sips -z "$size" "$size" src/ui/icons/foxy_256.png --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
+    double_size=$((size * 2))
+    sips -z "$double_size" "$double_size" src/ui/icons/foxy_256.png --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$CONTENTS/Resources/Foxy.icns"
 
 cat > "$CONTENTS/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -57,6 +50,8 @@ cat > "$CONTENTS/Info.plist" <<EOF
     <string>en</string>
     <key>CFBundleExecutable</key>
     <string>$APP_NAME</string>
+    <key>CFBundleIconFile</key>
+    <string>Foxy.icns</string>
     <key>CFBundleIdentifier</key>
     <string>community.foxy.Foxy</string>
     <key>CFBundleInfoDictionaryVersion</key>
@@ -78,13 +73,29 @@ cat > "$CONTENTS/Info.plist" <<EOF
 EOF
 
 ln -s /Applications "$DMG_ROOT/Applications"
-rm -f "$OUTPUT"
-hdiutil create \
-    -volname "$APP_NAME $APP_VERSION" \
-    -srcfolder "$DMG_ROOT" \
-    -ov \
-    -format UDZO \
-    "$OUTPUT"
+for arch in arm64 x86_64; do
+    target="${arch/arm64/aarch64}-apple-darwin"
+    release_dir="${CARGO_TARGET_DIR:-target}/$target/release"
+    asset="Foxy-${APP_VERSION}-macos-${arch}.dmg"
 
-echo
-echo "Built installer: $OUTPUT"
+    echo "Building macOS release for $target..."
+    cargo build --release --locked --bin Foxy --target "$target"
+    cp "$release_dir/Foxy" "$CONTENTS/MacOS/$APP_NAME"
+    cp "$release_dir/libsteam_api.dylib" "$CONTENTS/MacOS/"
+    codesign --force --sign - "$CONTENTS/MacOS/libsteam_api.dylib"
+    codesign --force --sign - "$APP_BUNDLE"
+    codesign --verify --deep --strict "$APP_BUNDLE"
+
+    hdiutil create \
+        -volname "$APP_NAME $APP_VERSION" \
+        -srcfolder "$DMG_ROOT" \
+        -ov \
+        -format UDZO \
+        "$OUTPUT_DIR/$asset"
+    (
+        cd "$OUTPUT_DIR"
+        shasum -a 256 "$asset" > "$asset.sha256"
+        shasum -a 256 -c "$asset.sha256"
+    )
+    echo "Built installer: $OUTPUT_DIR/$asset"
+done

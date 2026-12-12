@@ -257,26 +257,22 @@ fn valid_lifetime_snapshot(snapshot: &OwnerSnapshot) -> bool {
 }
 
 fn transient_connection(error: &io::Error) -> bool {
-    if matches!(
+    #[cfg(windows)]
+    if matches!(error.raw_os_error(), Some(code) if code == winapi::shared::winerror::ERROR_NO_DATA as i32
+        || code == winapi::shared::winerror::ERROR_PIPE_NOT_CONNECTED as i32
+        || code == winapi::shared::winerror::ERROR_BROKEN_PIPE as i32)
+    {
+        return true;
+    }
+
+    matches!(
         error.kind(),
         io::ErrorKind::BrokenPipe
             | io::ErrorKind::NotConnected
             | io::ErrorKind::UnexpectedEof
             | io::ErrorKind::ConnectionReset
             | io::ErrorKind::ConnectionAborted
-    ) {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        matches!(error.raw_os_error(), Some(code) if code == winapi::shared::winerror::ERROR_NO_DATA as i32
-        || code == winapi::shared::winerror::ERROR_PIPE_NOT_CONNECTED as i32
-        || code == winapi::shared::winerror::ERROR_BROKEN_PIPE as i32)
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
+    )
 }
 
 pub(crate) fn attach(context: &ServerContext) -> io::Result<Option<Attachment>> {

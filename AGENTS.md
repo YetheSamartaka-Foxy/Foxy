@@ -1,7 +1,7 @@
 # AGENTS.md
 ## Foxy repo guide for Codex, Antigravity, Gemini 3, Claude
 
-This repo is a Rust edition 2024, version 1.96 desktop app named `Foxy` (a multi-game mod updater; Arma 3 is the reference game, with Total War: WARHAMMER III and Arma Reforger modules alongside it). It uses egui/eframe for UI and **Turso** (pure-Rust, async-native, SQLite-compatible engine) for core storage, accessed through the `src/core/db/` seam.
+This repo is a Rust edition 2024 desktop app named `Foxy` (a multi-game mod updater; Arma 3 is the reference game, with Total War: WARHAMMER III and Arma Reforger modules alongside it). Use the Rust release pinned in `rust-toolchain.toml`. It uses egui/eframe for UI and **Turso** (pure-Rust, async-native, SQLite-compatible engine) for core storage, accessed through the `src/core/db/` seam.
 
 Keep this file as the compact root router. Put detailed conventions in `conventions/` or nested `AGENTS.md` files so agents load them only when relevant. When workflows, commands, schemas, or conventions change, update the matching agent docs in the same change.
 

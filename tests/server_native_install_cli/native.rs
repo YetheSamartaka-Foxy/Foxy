@@ -36,9 +36,6 @@ pub(super) fn required_directory(name: &str) -> PathBuf {
 }
 
 fn ordinary(metadata: &fs::Metadata) -> bool {
-    if metadata.file_type().is_symlink() {
-        return false;
-    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -46,7 +43,7 @@ fn ordinary(metadata: &fs::Metadata) -> bool {
             return false;
         }
     }
-    true
+    !metadata.file_type().is_symlink()
 }
 
 pub(super) fn fresh_child(parent: &Path) -> PathBuf {

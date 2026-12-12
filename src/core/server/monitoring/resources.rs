@@ -28,7 +28,7 @@ pub(super) struct ResourceSampler {
     anchor_pid: u32,
     expected_executable: Option<PathBuf>,
     anchor_start_identity: Option<u64>,
-    system: System,
+    system: Option<System>,
     cpu_ready: bool,
     last_cpu_sample: Option<Instant>,
     last_target: Option<(u32, u64)>,
@@ -36,14 +36,16 @@ pub(super) struct ResourceSampler {
 
 impl ResourceSampler {
     pub(super) fn new(anchor_pid: u32, expected_executable: PathBuf) -> Self {
-        let mut system = System::new();
+        let mut system = System::new().ok();
         let anchor = Pid::from_u32(anchor_pid);
-        system.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&[anchor]),
-            true,
-            ProcessRefreshKind::nothing(),
-        );
-        let anchor_start_identity = process_identity(anchor_pid, &system);
+        let anchor_start_identity = system.as_mut().and_then(|system| {
+            system.refresh_processes_specifics(
+                ProcessesToUpdate::Some(&[anchor]),
+                true,
+                ProcessRefreshKind::nothing(),
+            );
+            process_identity(anchor_pid, system)
+        });
         Self {
             anchor_pid,
             expected_executable: std::fs::canonicalize(expected_executable).ok(),
@@ -62,13 +64,16 @@ impl ResourceSampler {
         let Some(anchor_identity) = self.anchor_start_identity else {
             return unavailable(ResourceState::Unavailable);
         };
+        let Some(system) = self.system.as_mut() else {
+            return unavailable(ResourceState::Unavailable);
+        };
         let anchor = Pid::from_u32(self.anchor_pid);
-        self.system.refresh_processes_specifics(
+        system.refresh_processes_specifics(
             ProcessesToUpdate::Some(&[anchor]),
             true,
             ProcessRefreshKind::nothing(),
         );
-        let Some(current_anchor_identity) = process_identity(self.anchor_pid, &self.system) else {
+        let Some(current_anchor_identity) = process_identity(self.anchor_pid, system) else {
             return unavailable(ResourceState::Unavailable);
         };
         if current_anchor_identity != anchor_identity {
@@ -86,7 +91,7 @@ impl ResourceSampler {
         let target_pid = self.anchor_pid;
 
         let target = Pid::from_u32(target_pid);
-        self.system.refresh_processes_specifics(
+        system.refresh_processes_specifics(
             ProcessesToUpdate::Some(&[target]),
             true,
             ProcessRefreshKind::nothing()
@@ -94,10 +99,10 @@ impl ResourceSampler {
                 .with_memory()
                 .with_exe(UpdateKind::Always),
         );
-        let Some(process) = self.system.process(target) else {
+        let Some(process) = system.process(target) else {
             return unavailable(ResourceState::Unavailable);
         };
-        let Some(target_identity) = process_identity(target_pid, &self.system) else {
+        let Some(target_identity) = process_identity(target_pid, system) else {
             return unavailable(ResourceState::Unavailable);
         };
         let Some(executable) = process
@@ -121,7 +126,7 @@ impl ResourceSampler {
         }
         #[cfg(windows)]
         {
-            if process_identity(self.anchor_pid, &self.system) != Some(anchor_identity) {
+            if process_identity(self.anchor_pid, system) != Some(anchor_identity) {
                 return unavailable(ResourceState::IdentityChanged);
             }
         }
@@ -245,10 +250,9 @@ fn direct_game_child(anchor_pid: u32, expected_executable: &std::path::Path) -> 
             .ok()
             .and_then(|path| std::fs::canonicalize(path).ok())
             .is_some_and(|path| path == expected_executable)
+            && matching.replace(pid).is_some()
         {
-            if matching.replace(pid).is_some() {
-                return ChildLookup::Ambiguous;
-            }
+            return ChildLookup::Ambiguous;
         }
     }
     matching.map_or(ChildLookup::None, ChildLookup::One)

@@ -647,8 +647,8 @@ pub fn is_steam_running(steam_directory: &str) -> bool {
 
 #[cfg(target_os = "linux")]
 fn linux_steam_running_sysinfo() -> bool {
-    let system = sysinfo::System::new_all();
-    system.processes().values().any(linux_process_is_steam)
+    sysinfo::System::new_all()
+        .is_ok_and(|system| system.processes().values().any(linux_process_is_steam))
 }
 
 #[cfg(target_os = "linux")]

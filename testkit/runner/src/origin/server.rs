@@ -337,7 +337,7 @@ impl Origin {
                                             .unwrap_or_else(|never| match never {});
                                         let claimed = truncate
                                             && truncated_responses
-                                                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                                                .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
                                                     (count < impairment.truncate_first_responses)
                                                         .then_some(count + 1)
                                                 })

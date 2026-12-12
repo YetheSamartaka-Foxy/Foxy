@@ -47,12 +47,15 @@ impl Fixture {
         leaf_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
         let leaf = leaf_params.signed_by(&leaf_key, &issuer)?;
         let config = Arc::new(
-            ServerConfig::builder()
-                .with_no_client_auth()
-                .with_single_cert(
-                    vec![leaf.der().clone()],
-                    PrivatePkcs8KeyDer::from(leaf_key.serialize_der()).into(),
-                )?,
+            ServerConfig::builder_with_provider(
+                rustls::crypto::aws_lc_rs::default_provider().into(),
+            )
+            .with_safe_default_protocol_versions()?
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![leaf.der().clone()],
+                PrivatePkcs8KeyDer::from(leaf_key.serialize_der()).into(),
+            )?,
         );
 
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
@@ -140,7 +143,8 @@ pub fn measure(samples: usize) -> Result<Value> {
     let mut roots = RootCertStore::empty();
     roots.add(fixture.ca_der.clone())?;
     let config = Arc::new(
-        ClientConfig::builder()
+        ClientConfig::builder_with_provider(rustls::crypto::aws_lc_rs::default_provider().into())
+            .with_safe_default_protocol_versions()?
             .with_root_certificates(roots)
             .with_no_client_auth(),
     );

@@ -298,7 +298,7 @@ fn shared_source_consumers_and_reviewed_reconciliation_keep_unowned_and_peer_dat
     assert!(!candidates.contains(&"content-stages/.reconcile-interrupted".to_owned()));
     let unknown = plan["unrecognized_entries"].as_array().unwrap();
     assert!(unknown.contains(&json!("content-stages/operator-notes.txt")));
-    assert!(unknown.contains(&json!(format!("content-stages/.reconcile-interrupted"))));
+    assert!(unknown.contains(&json!("content-stages/.reconcile-interrupted")));
     assert!(unknown.contains(&json!("runtimes/operator-runtime")));
     assert!(plan["blockers"].as_array().unwrap().is_empty());
     let fingerprint = plan["fingerprint"].as_str().unwrap().to_owned();

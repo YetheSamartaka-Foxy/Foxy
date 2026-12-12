@@ -10,7 +10,7 @@ use crate::core::utils::storage_compat::{
     VolumeProber, WINDOWS_MAX_PATH_CHARS, evaluate_volume, storage_role_kind,
 };
 use log::{info, warn};
-use sysinfo::{Disks, Networks, System};
+use sysinfo::{Disk, Disks, Networks, System};
 
 #[derive(Clone, Debug)]
 pub struct StartupStoragePath {
@@ -271,7 +271,13 @@ pub fn storage_volume_lines(storage_paths: &[StartupStoragePath]) -> Vec<String>
 }
 
 pub fn low_space_warning_lines(storage_paths: &[StartupStoragePath]) -> Vec<String> {
-    let disks = Disks::new_with_refreshed_list();
+    let disks = match Disks::new_with_refreshed_list() {
+        Ok(disks) => disks,
+        Err(error) => {
+            warn!("Could not check free storage space: {error}");
+            return Vec::new();
+        }
+    };
     let mut lines = Vec::new();
     let mut seen = BTreeSet::new();
     for storage_path in storage_paths {
@@ -299,7 +305,9 @@ pub fn low_space_warning_lines(storage_paths: &[StartupStoragePath]) -> Vec<Stri
 
 pub fn startup_system_diagnostics_lines(storage_paths: &[StartupStoragePath]) -> Vec<String> {
     let mut system = System::new_all();
-    system.refresh_all();
+    if let Ok(system) = &mut system {
+        system.refresh_all();
+    }
 
     let mut lines = Vec::new();
     lines.push("-- STARTUP SYSTEM SUMMARY --".to_string());
@@ -318,27 +326,17 @@ pub fn startup_system_diagnostics_lines(storage_paths: &[StartupStoragePath]) ->
     ));
     lines.push(format!(
         "os: name={} long_version={} version={} kernel={}",
-        optional_value(System::name()),
-        optional_value(System::long_os_version()),
-        optional_value(System::os_version()),
-        optional_value(System::kernel_version())
+        optional_value(System::name().ok()),
+        optional_value(System::long_os_version().ok()),
+        optional_value(System::os_version().ok()),
+        optional_value(System::kernel_version().ok())
     ));
     lines.push(locale_summary_line());
-    lines.push(cpu_summary_line(&system));
-    let memory_detail = match CommitCharge::sample() {
-        Some(commit) => commit.summary(system.total_memory()),
-        None => format!(
-            "swap_total={} swap_used={}",
-            format_bytes(system.total_swap()),
-            format_bytes(system.used_swap())
-        ),
-    };
-    lines.push(format!(
-        "memory: total={} available={} used={} {memory_detail}",
-        format_bytes(system.total_memory()),
-        format_bytes(system.available_memory()),
-        format_bytes(system.used_memory()),
-    ));
+    match &system {
+        Ok(system) => lines.push(cpu_summary_line(system)),
+        Err(error) => lines.push(format!("cpu: system information unavailable ({error})")),
+    }
+    lines.push(memory_summary_line(system.as_ref().ok()));
     lines.push(uptime_summary_line());
     lines.push(power_summary_line());
     lines.push(privilege_summary_line());
@@ -349,7 +347,7 @@ pub fn startup_system_diagnostics_lines(storage_paths: &[StartupStoragePath]) ->
     lines.extend(used_drive_summary_lines(storage_paths));
     lines.extend(path_space_summary_lines(storage_paths));
     lines.extend(storage_volume_lines(storage_paths));
-    lines.push(process_summary_line(&system));
+    lines.push(process_summary_line(system.as_ref().ok()));
     lines.push("-- END STARTUP SYSTEM SUMMARY --".to_string());
     lines
 }
@@ -374,7 +372,7 @@ fn cpu_summary_line(system: &System) -> String {
         .map(|cpu| cpu.frequency())
         .unwrap_or_default();
 
-    let physical_cores = System::physical_core_count();
+    let physical_cores = System::physical_core_count().ok();
     let physical_text = physical_cores
         .map(|count| count.to_string())
         .unwrap_or_else(|| "<unknown>".to_string());
@@ -401,16 +399,42 @@ fn cpu_summary_line(system: &System) -> String {
     )
 }
 
+fn memory_summary_line(system: Option<&System>) -> String {
+    let commit = CommitCharge::sample();
+    let Some(system) = system else {
+        return match commit {
+            Some(commit) => format!("memory: physical memory unavailable {}", commit.summary(0)),
+            None => "memory: unavailable".to_string(),
+        };
+    };
+    let memory_detail = match commit {
+        Some(commit) => commit.summary(system.total_memory()),
+        None => format!(
+            "swap_total={} swap_used={}",
+            format_bytes(system.total_swap()),
+            format_bytes(system.used_swap())
+        ),
+    };
+    format!(
+        "memory: total={} available={} used={} {memory_detail}",
+        format_bytes(system.total_memory()),
+        format_bytes(system.available_memory()),
+        format_bytes(system.used_memory()),
+    )
+}
+
 fn uptime_summary_line() -> String {
-    let uptime = System::uptime();
-    let boot = System::boot_time();
-    let boot_text = chrono::DateTime::from_timestamp(boot as i64, 0)
+    let uptime = System::uptime().ok();
+    let boot_text = System::boot_time()
+        .ok()
+        .and_then(|seconds| i64::try_from(seconds).ok())
+        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
         .map(|dt| dt.with_timezone(&chrono::Local).to_rfc3339())
         .unwrap_or_else(|| "<unknown>".to_string());
     format!(
         "uptime: seconds={} human={} boot_time={}",
-        uptime,
-        format_duration_secs(uptime),
+        uptime.map_or_else(|| "<unknown>".into(), |seconds| seconds.to_string()),
+        uptime.map_or_else(|| "<unknown>".into(), format_duration_secs),
         boot_text
     )
 }
@@ -531,12 +555,15 @@ fn display_scale_summary_lines() -> Vec<String> {
 }
 
 fn network_summary_lines() -> Vec<String> {
-    let networks = Networks::new_with_refreshed_list();
+    let networks = match Networks::new_with_refreshed_list() {
+        Ok(networks) => networks,
+        Err(error) => return vec![format!("network: inventory unavailable ({error})")],
+    };
     if networks.is_empty() {
         return vec!["network: no interfaces reported".to_string()];
     }
 
-    let mut names: Vec<&String> = networks.keys().collect();
+    let mut names: Vec<_> = networks.keys().collect();
     names.sort();
     let mut lines = Vec::new();
 
@@ -544,7 +571,7 @@ fn network_summary_lines() -> Vec<String> {
         let data = &networks[name];
         lines.push(format!(
             "network: interface=\"{}\" mtu={} ip_count={} total_received={} total_transmitted={}",
-            name,
+            name.to_string_lossy(),
             data.mtu(),
             data.ip_networks().len(),
             format_bytes(data.total_received()),
@@ -636,6 +663,10 @@ fn path_space_summary_lines(storage_paths: &[StartupStoragePath]) -> Vec<String>
     }
 
     let mut lines = Vec::new();
+    if let Err(error) = &disks {
+        lines.push(format!("path_space: disk inventory unavailable ({error})"));
+    }
+    let disks = disks.as_deref().unwrap_or_default();
     let mut seen = BTreeSet::new();
     for (role, raw_path) in entries {
         let path = normalized_path(&raw_path);
@@ -643,7 +674,7 @@ fn path_space_summary_lines(storage_paths: &[StartupStoragePath]) -> Vec<String>
             continue;
         }
 
-        match disk_for_path(&path, &disks) {
+        match disk_for_path(&path, disks) {
             Some(disk) => {
                 let total = disk.total_space();
                 let available = disk.available_space();
@@ -671,21 +702,22 @@ fn path_space_summary_lines(storage_paths: &[StartupStoragePath]) -> Vec<String>
     lines
 }
 
-fn disk_for_path<'a>(path: &Path, disks: &'a Disks) -> Option<&'a sysinfo::Disk> {
+fn disk_for_path<'a>(path: &Path, disks: &'a [Disk]) -> Option<&'a Disk> {
     disks
         .iter()
         .filter(|disk| path.starts_with(disk.mount_point()))
         .max_by_key(|disk| disk.mount_point().as_os_str().len())
 }
 
-fn process_summary_line(system: &System) -> String {
+fn process_summary_line(system: Option<&System>) -> String {
     let pid = std::process::id();
-    let parent = sysinfo::get_current_pid()
-        .ok()
-        .and_then(|current| system.process(current))
-        .and_then(|process| process.parent())
-        .and_then(|parent_pid| system.process(parent_pid))
-        .map(|parent| parent.name().to_string_lossy().to_string())
+    let parent = system
+        .and_then(|system| {
+            let current = sysinfo::get_current_pid().ok()?;
+            let parent = system.process(current)?.parent()?;
+            system.process(parent)
+        })
+        .map(|parent| parent.name().to_string_lossy().into_owned())
         .unwrap_or_else(|| "<unknown>".to_string());
     let cwd = std::env::current_dir()
         .map(|dir| sanitize_log_path(&dir))
@@ -771,7 +803,10 @@ fn query_windows_gpus() -> Result<Vec<GpuInfo>, wmi::WMIError> {
 
 /// Include all reported drives in diagnostic exports, including external repository disks.
 pub fn all_storage_devices_lines() -> Vec<String> {
-    let disks = Disks::new_with_refreshed_list();
+    let disks = match Disks::new_with_refreshed_list() {
+        Ok(disks) => disks,
+        Err(error) => return vec![format!("storage_device: inventory unavailable ({error})")],
+    };
     if disks.is_empty() {
         return vec!["storage_device: none reported by the operating system".to_string()];
     }
@@ -802,7 +837,10 @@ pub fn all_storage_devices_lines() -> Vec<String> {
 }
 
 fn used_drive_summary_lines(storage_paths: &[StartupStoragePath]) -> Vec<String> {
-    let disks = Disks::new_with_refreshed_list();
+    let disks = match Disks::new_with_refreshed_list() {
+        Ok(disks) => disks,
+        Err(error) => return vec![format!("drives: disk inventory unavailable ({error})")],
+    };
     let used_roles = used_drive_roles(storage_paths, &disks);
 
     if used_roles.is_empty() {
@@ -848,7 +886,7 @@ fn used_drive_summary_lines(storage_paths: &[StartupStoragePath]) -> Vec<String>
 
 fn used_drive_roles(
     storage_paths: &[StartupStoragePath],
-    disks: &Disks,
+    disks: &[Disk],
 ) -> BTreeMap<String, BTreeSet<String>> {
     let mut by_drive: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut seen_paths = BTreeSet::new();
@@ -883,7 +921,7 @@ fn normalized_path(path: &Path) -> PathBuf {
     }
 }
 
-fn drive_key_for_path(path: &Path, disks: &Disks) -> Option<String> {
+fn drive_key_for_path(path: &Path, disks: &[Disk]) -> Option<String> {
     #[cfg(target_os = "windows")]
     {
         windows_drive_key_for_path(path).or_else(|| longest_mount_match(path, disks))
@@ -912,7 +950,7 @@ fn windows_drive_key_for_path(path: &Path) -> Option<String> {
     }
 }
 
-fn longest_mount_match(path: &Path, disks: &Disks) -> Option<String> {
+fn longest_mount_match(path: &Path, disks: &[Disk]) -> Option<String> {
     disks
         .iter()
         .filter(|disk| path.starts_with(disk.mount_point()))
@@ -973,9 +1011,7 @@ mod tests {
     #[test]
     fn skips_empty_storage_roles() {
         let paths = vec![StartupStoragePath::new("", PathBuf::from("."))];
-        let disks = Disks::new();
-
-        assert!(used_drive_roles(&paths, &disks).is_empty());
+        assert!(used_drive_roles(&paths, &[]).is_empty());
     }
 
     #[test]

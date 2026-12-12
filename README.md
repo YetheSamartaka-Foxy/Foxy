@@ -54,7 +54,7 @@ The command checks the download and keeps saved repositories, settings, and data
 - **Broad localization** - Built-in localization bundles cover `en`, `ar`, `bg`, `bn`, `cs`, `da`, `de`, `el`, `es`, `et`, `fa`, `fi`, `fr`, `he`, `hi`, `hr`, `hu`, `id`, `it`, `ja`, `ko`, `lt`, `lv`, `nb`, `nl`, `pl`, `pt`, `pt-BR`, `ro`, `ru`, `sk`, `sl`, `sr`, `sv`, `th`, `tl`, `tr`, `uk`, `ur`, `vi`, and `zh`.
 
 Current workspace status:
-- Main app crate: `Foxy` (Rust `1.96`, edition `2024`)
+- Main app crate: `Foxy` (Rust `1.100.1`, edition `2024`)
 - Companion crate: `foxy-server-backend-cli` (repository generation + app updater manifest tooling)
 - UI stack: `egui` / `eframe`
 - Core/data stack: `Turso` (pure-Rust, async, SQLite-compatible engine)
@@ -167,7 +167,7 @@ Configure Arma 3 to use Proton in Steam and start it from Steam once before laun
 ### Build from source
 
 Requirements:
-- Rust `1.96+` (edition 2024)
+- Rust `1.100.1` with `rustfmt` and `clippy`, selected by `rust-toolchain.toml` (edition 2024)
 - Windows MSVC target: Visual Studio C++ build tools
 - Windows icon rebuilds only: `windres` (MinGW resource compiler) with `BUILD_ICON=1`. Normal builds link the committed `app_icon.o`.
 
@@ -190,7 +190,7 @@ Pre-release build (release-optimized, version label and logs carry source commit
 cargo prerelease
 ```
 
-Pre-release installer (version comes from the changelog and the short commit hash is filled in automatically; output lands in `dist/`, needs Inno Setup 6.7 or later with `iscc` in `PATH`):
+Pre-release installer (version comes from the changelog and the short commit hash is filled in automatically; output lands in `dist/`, needs Inno Setup 7.1.1 with `iscc` in `PATH`):
 ```bash
 scripts\build-windows-prerelease-installer.bat
 ```
@@ -204,11 +204,12 @@ scripts\build-windows-installer.bat
 ./scripts/build-linux-installer.sh
 TARGET=aarch64-unknown-linux-gnu ./scripts/build-linux-installer.sh
 
-# macOS Apple Silicon, local experimental build
+# macOS Apple Silicon and Intel
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
 ./scripts/build-macos-installer.sh
 ```
 
-The experimental macOS DMG script currently copies only the executable into the app bundle. The installed `Foxy.app/Contents/MacOS/` directory also needs the built `libsteam_api.dylib` beside `Foxy` before the app can start.
+Each installer has a sibling `.sha256` file. macOS disk images land in `dist/macos/` and include the bundled Steamworks library.
 
 Native Windows-to-macOS installer builds are not supported by this repo. The macOS dmg path needs macOS SDK/linker support and `hdiutil`. From Windows, use an SSH-accessible Mac and copy the dmg back:
 ```powershell

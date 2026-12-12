@@ -651,7 +651,7 @@ impl PathLimitReport {
 
 pub struct VolumeProber {
     #[cfg(not(windows))]
-    disks: sysinfo::Disks,
+    disks: Option<sysinfo::Disks>,
 }
 
 impl Default for VolumeProber {
@@ -664,7 +664,7 @@ impl VolumeProber {
     pub fn new() -> Self {
         Self {
             #[cfg(not(windows))]
-            disks: sysinfo::Disks::new_with_refreshed_list(),
+            disks: sysinfo::Disks::new_with_refreshed_list().ok(),
         }
     }
 
@@ -687,6 +687,7 @@ impl VolumeProber {
     fn probe_existing(&self, anchor: &Path, _original: &Path) -> Option<VolumeInfo> {
         let disk = self
             .disks
+            .as_ref()?
             .iter()
             .filter(|disk| anchor.starts_with(disk.mount_point()))
             .max_by_key(|disk| disk.mount_point().as_os_str().len())?;

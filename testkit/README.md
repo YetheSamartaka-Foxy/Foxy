@@ -11,7 +11,7 @@ The kit is three Rust workspace members:
 
 Requirements:
 
-- Rust 1.96 and the MSVC target used by Foxy
+- The Rust toolchain pinned in `rust-toolchain.toml` and the MSVC target used by Foxy
 - A case JSON file under the ignored `testkit/cases/` directory
 - For GUI cases, an interactive desktop session
 
@@ -79,6 +79,7 @@ foxy-testkit run --case .\testkit\examples\state-empty-publication-recovery.exam
 foxy-testkit run --case .\testkit\examples\state-integrity-cancel-recovery.example.json --no-build
 foxy-testkit run --case .\testkit\examples\state-independent-copy-refresh.example.json --no-build
 foxy-testkit run --case .\testkit\examples\state-extra-files-no-update.example.json --no-build
+foxy-testkit run --case .\testkit\examples\state-minimized-quick-check.example.json --no-build
 foxy-testkit run --case .\testkit\examples\state-unreadable-integrity-recovery.example.json --no-build
 ```
 

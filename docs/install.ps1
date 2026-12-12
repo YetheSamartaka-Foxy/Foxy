@@ -209,9 +209,9 @@ function Install-FoxySoftwareOpenGL($dir) {
         Write-Host "CPU drawing is already next to Foxy."
         return $true
     }
-    $version = '26.2.7'
-    $expected = '19c74aad7b09e682473b8de4c35b47e6498de97b71cae5511a231b8eb02f2b22'
-    $url = "https://github.com/pal1000/mesa-dist-win/releases/download/$version/mesa3d-$version-release-mingw.7z"
+    $version = '26.3.1'
+    $expected = '64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1'
+    $url = "https://github.com/pal1000/mesa-dist-win/releases/download/$version/mesa3d-$version-release-msvc.7z"
     $stage = Join-Path ([IO.Path]::GetTempPath()) ("Foxy-software-gl-" + [Guid]::NewGuid().ToString('n'))
     New-Item -ItemType Directory -Path $stage | Out-Null
     $progress = $ProgressPreference
@@ -240,7 +240,7 @@ Mesa software OpenGL next to Foxy
 ==================================
 
 opengl32.dll and libgallium_wgl.dll are Mesa $version (https://mesa3d.org),
-as built by mesa-dist-win (MinGW-w64 x64):
+as built by mesa-dist-win (MSVC x64):
 https://github.com/pal1000/mesa-dist-win/releases/tag/$version
 
 They give Foxy OpenGL on machines without a graphics driver. Foxy draws with

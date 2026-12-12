@@ -290,6 +290,7 @@ fn export_path_text(path: &Path, format: ServiceExportFormat) -> Result<String, 
     Ok(text)
 }
 
+#[cfg(any(windows, test))]
 fn normalize_windows_task_path(path: &str) -> String {
     if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
         return format!(r"\\{unc}");

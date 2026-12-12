@@ -2,7 +2,7 @@
 name = "foxy-server-backend-cli"
 version = "1.2.4"
 edition = "2024"
-rust-version = "1.96"
+rust-version = "1.100.1"
 # Application crate under the Foxy Community Source License (see ../LICENSE);
 # not published to a public registry.
 publish = false
@@ -13,19 +13,19 @@ name = "foxy-server-backend-cli"
 path = "src/main.rs"
 
 [dependencies]
-clap = { version = "4.6.7", features = ["derive"] }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+clap = { version = "4.6.10", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 md-5 = "0.11.0"
 hex = "0.4.3"
 rayon = "1.12.0"
-anyhow = "1.0.104"
-log = "0.4.34"
-env_logger = "0.11.11"
+anyhow = "1.0.105"
+log = "0.4.35"
+env_logger = "0.11.13"
 indicatif = "0.18.6"
 glob = "0.3.4"
 sha1 = "0.11.0"
-blake3 = { version = "1.8.7", features = ["mmap", "rayon"] }
+blake3 = { version = "1.8.9", features = ["mmap", "rayon"] }
 foxy-formats = { path = "../foxy-formats" }
 
 [dev-dependencies]

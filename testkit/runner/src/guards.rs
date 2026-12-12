@@ -74,7 +74,7 @@ pub fn check(case: &Value, root: &Path, config: &Path) -> Result<Value> {
     }
     let guards = &case["guards"];
     if guards["require_no_other_foxy"].as_bool().unwrap_or(true) {
-        let system = sysinfo::System::new_all();
+        let system = sysinfo::System::new_all().context("Could not inspect running processes")?;
         ensure!(
             !system.processes().values().any(|p| {
                 let name = p.name().to_string_lossy();
@@ -121,13 +121,17 @@ pub fn check(case: &Value, root: &Path, config: &Path) -> Result<Value> {
 
 /// Expire baselines when CPU, OS, memory bucket or origin changes; another environment is not a valid reference.
 pub fn environment_fingerprint(origin: &str) -> Value {
-    let mut system = sysinfo::System::new();
-    system.refresh_cpu_list(sysinfo::CpuRefreshKind::nothing());
-    system.refresh_memory_specifics(sysinfo::MemoryRefreshKind::nothing().with_ram());
-    let cpu = system
-        .cpus()
-        .first()
-        .map(|cpu| cpu.brand().trim().to_owned())
+    let (cpu, total_memory) = sysinfo::System::new()
+        .map(|mut system| {
+            system.refresh_cpu_list(sysinfo::CpuRefreshKind::nothing());
+            system.refresh_memory_specifics(sysinfo::MemoryRefreshKind::nothing().with_ram());
+            let cpu = system
+                .cpus()
+                .first()
+                .map(|cpu| cpu.brand().trim().to_owned())
+                .unwrap_or_default();
+            (cpu, system.total_memory())
+        })
         .unwrap_or_default();
     let os = format!(
         "{} {}",
@@ -143,7 +147,7 @@ pub fn environment_fingerprint(origin: &str) -> Value {
     json!({
         "cpu": cpu,
         "os": os,
-        "memory_gb": memory_bucket_gb(system.total_memory()),
+        "memory_gb": memory_bucket_gb(total_memory),
         "origin": origin,
     })
 }
@@ -218,6 +222,7 @@ pub fn free_bytes(path: &Path) -> Result<u64> {
     {
         let path = std::path::absolute(path)?;
         sysinfo::Disks::new_with_refreshed_list()
+            .context("Could not inspect repository drive")?
             .iter()
             .filter(|disk| path.starts_with(disk.mount_point()))
             .max_by_key(|disk| disk.mount_point().components().count())
@@ -330,7 +335,11 @@ mod windows {
         }
         let seek =
             query::<DEVICE_SEEK_PENALTY_DESCRIPTOR>(handle.0, StorageDeviceSeekPenaltyProperty)?;
-        Ok(if seek.IncursSeekPenalty { "hdd" } else { "ssd" })
+        Ok(if seek.IncursSeekPenalty != 0 {
+            "hdd"
+        } else {
+            "ssd"
+        })
     }
 }
 

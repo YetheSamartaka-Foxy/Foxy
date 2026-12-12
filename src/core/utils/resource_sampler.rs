@@ -88,9 +88,9 @@ struct Sampler {
 }
 
 impl Sampler {
-    fn new() -> Option<Self> {
-        let pid = get_current_pid().ok()?;
-        let mut system = System::new();
+    fn new() -> Result<Self, sysinfo::Error> {
+        let pid = get_current_pid()?;
+        let mut system = System::new()?;
 
         system.refresh_cpu_usage();
         system.refresh_processes_specifics(
@@ -98,8 +98,8 @@ impl Sampler {
             true,
             Self::refresh_kind(),
         );
-        let networks = Networks::new_with_refreshed_list();
-        Some(Self {
+        let networks = Networks::new_with_refreshed_list()?;
+        Ok(Self {
             pid,
             system,
             networks,
@@ -144,9 +144,12 @@ impl Sampler {
 }
 
 fn sampler_loop() {
-    let Some(mut sampler) = Sampler::new() else {
-        log::warn!("Resource sampler could not resolve its own process; sampling disabled");
-        return;
+    let mut sampler = match Sampler::new() {
+        Ok(sampler) => sampler,
+        Err(error) => {
+            log::warn!("Resource sampling disabled: {error}");
+            return;
+        }
     };
     let mut last_sample = Instant::now();
     let mut last_log: Option<Instant> = None;

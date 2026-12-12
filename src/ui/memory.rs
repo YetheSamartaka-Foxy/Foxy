@@ -401,14 +401,14 @@ pub fn sample_process_memory() -> ProcessMemoryStats {
         }
     }
 
-    if let Ok(stat) = fs::read_to_string("/proc/self/stat") {
-        if let Some(close_paren) = stat.rfind(')') {
-            let fields_after_comm: Vec<&str> = stat[close_paren + 1..].split_whitespace().collect();
-            if fields_after_comm.len() > 7
-                && let Ok(faults) = fields_after_comm[7].parse::<u64>()
-            {
-                stats.page_fault_count = Some(faults);
-            }
+    if let Ok(stat) = fs::read_to_string("/proc/self/stat")
+        && let Some(close_paren) = stat.rfind(')')
+    {
+        let fields_after_comm: Vec<&str> = stat[close_paren + 1..].split_whitespace().collect();
+        if fields_after_comm.len() > 7
+            && let Ok(faults) = fields_after_comm[7].parse::<u64>()
+        {
+            stats.page_fault_count = Some(faults);
         }
     }
 

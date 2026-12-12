@@ -36,7 +36,7 @@ impl Foxy {
             Layout::top_down(Align::Center),
             |ui| {
                 if let Some(tex) = repo_image {
-                    let (w, h) = (tex.size()[0] as f32, tex.size()[1] as f32);
+                    let egui::Vec2 { x: w, y: h } = tex.resolution_vec2();
                     let ratio = if h > 0.0 { w / h } else { 1.0 };
                     let mut height = banner_height;
                     let mut width = height * ratio;

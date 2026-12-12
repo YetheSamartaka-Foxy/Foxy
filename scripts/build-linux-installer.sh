@@ -23,7 +23,7 @@ OUTPUT="dist/Foxy-${APP_VERSION}-linux-${TARGET_NAME}-installer.sh"
 mkdir -p dist
 
 echo "[1/2] Building Linux release for $TARGET..."
-cargo build --release --target "$TARGET"
+cargo build --release --locked --bin Foxy --target "$TARGET"
 
 echo "[2/2] Building Linux installer..."
 chmod +x installer/linux/build-installer.sh

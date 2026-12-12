@@ -2342,8 +2342,8 @@ impl Foxy {
                 Ok(()) => {
                     let mut data = json!({
                         "screenshot_path": pending.output,
-                        "width": image.size[0],
-                        "height": image.size[1],
+                        "width": image.width(),
+                        "height": image.height(),
                         "scale_factor": ppp,
                     });
                     if let (Some(nodes), Value::Object(map)) = (&pending.annotation, &mut data) {
@@ -4673,7 +4673,7 @@ impl Foxy {
             "default_repo_image_texture_bytes": self.default_repo_image_texture_bytes,
             // Track epaint atlas growth because lazy glyph rasterization is outside Foxy's memory buckets.
             "font_atlas": self.repaint_ctx.as_ref().map(|ctx| {
-                let [width, height] = ctx.fonts(|fonts| fonts.font_image_size());
+                let [width, height] = ctx.fonts(|fonts| fonts.font_image_resolution());
                 json!({
                     "width": width,
                     "height": height,
@@ -6492,8 +6492,8 @@ fn write_color_image_png(path: &Path, image: &egui::ColorImage) -> Result<(), St
     image::save_buffer_with_format(
         path,
         image.as_raw(),
-        image.size[0] as u32,
-        image.size[1] as u32,
+        image.width() as u32,
+        image.height() as u32,
         image::ColorType::Rgba8,
         image::ImageFormat::Png,
     )
@@ -6631,11 +6631,11 @@ fn annotate_color_image(
 ) {
     let outline = egui::Color32::from_rgb(255, 64, 64);
     let crosshair = egui::Color32::from_rgb(64, 255, 64);
-    let width = image.size[0];
-    let height = image.size[1];
+    let [width, height] = image.resolution();
+    let pixels = image.pixels_mut();
     let mut put = |x: i64, y: i64, color: egui::Color32| {
         if x >= 0 && y >= 0 && (x as usize) < width && (y as usize) < height {
-            image.pixels[(y as usize) * width + (x as usize)] = color;
+            pixels[(y as usize) * width + (x as usize)] = color;
         }
     };
     for node in nodes {

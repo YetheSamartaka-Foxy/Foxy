@@ -529,7 +529,9 @@ optional `maximum` makes the assertion an exact or bounded count, and optional
 `assert-config-json` to prove a UI save reached disk and survived restart.
 Config JSON assertions resolve a dotted object/array path and compare its value
 exactly; every target must be a regular file inside the isolated config root.
-`second-process-game-use` is a GUI-only setup operation that starts a separate
+`second-process-game-use` is a GUI-only setup operation that waits for the GUI
+startup work to settle before taking its config snapshots. Cases with pending
+settings saves should first wait for the expected values on disk. It starts a separate
 Foxy CLI process with the exact same run-local config directory and runs
 `game use <space_id>`. It requires exit code 6 (`DATABASE_BUSY`) and verifies
 that the listed config files are byte-identical before and after the attempt.

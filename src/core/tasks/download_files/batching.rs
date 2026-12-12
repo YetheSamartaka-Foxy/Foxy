@@ -176,7 +176,7 @@ async fn download_single_file(
         let _ =
             scheduler
                 .queued_large_files
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(1));
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(1));
     }
     let expected_transfer_bytes = file.expected_download_bytes.min(file.size);
     let file_download_started = std::time::Instant::now();
@@ -185,8 +185,8 @@ async fn download_single_file(
         "Downloading file: file_id={} mod_id={} url={} path={} expected={} bytes full={} bytes permit={}",
         file.file_id,
         mod_id,
-        &file.download_remote_url,
-        &file.download_local_path,
+        file.download_remote_url,
+        file.download_local_path,
         expected_transfer_bytes,
         file.size,
         permit_type
@@ -243,7 +243,7 @@ async fn download_single_file(
                 Err(err) => {
                     warn!(
                         "Patch-first attempt failed unexpectedly: file_id={} mod_id={} file={} error={}",
-                        file.file_id, mod_id, &file.download_remote_url, err
+                        file.file_id, mod_id, file.download_remote_url, err
                     );
                     progress.begin_full_fallback(&file, &progress_tx, &mod_name);
                     let r = download_file_ranges(
@@ -387,7 +387,7 @@ async fn download_single_file(
             if cancellation_requested(&cancel_rx) || is_download_cancelled_error(err) {
                 info!(
                     "File download cancelled: file_id={} mod_id={} file={} elapsed={:.2?} method={}",
-                    file.file_id, mod_id, &file.download_remote_url, file_elapsed, download_method
+                    file.file_id, mod_id, file.download_remote_url, file_elapsed, download_method
                 );
             } else {
                 error!(
@@ -823,12 +823,12 @@ pub(super) async fn process_mod_batch(
                         saw_cancelled_error = true;
                         info!(
                             "Download attempt {} for mod {} file {} stopped by cancellation",
-                            attempt, batch.mod_id, &file.download_remote_url
+                            attempt, batch.mod_id, file.download_remote_url
                         );
                     } else {
                         warn!(
                             "Download attempt {} for mod {} file {} failed: {}",
-                            attempt, batch.mod_id, &file.download_remote_url, err
+                            attempt, batch.mod_id, file.download_remote_url, err
                         );
                     }
                     failed.push(file);

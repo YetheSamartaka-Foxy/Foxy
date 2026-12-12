@@ -58,5 +58,11 @@ cat "$HEADER" > "$OUTPUT"
 tar czf - -C "$TMPDIR" . >> "$OUTPUT"
 chmod +x "$OUTPUT"
 
+(
+    cd "$(dirname "$OUTPUT")"
+    asset="$(basename "$OUTPUT")"
+    sha256sum -- "$asset" > "$asset.sha256"
+)
+
 SIZE=$(stat --printf="%s" "$OUTPUT" 2>/dev/null || stat -f "%z" "$OUTPUT" 2>/dev/null)
 echo "Built installer: $OUTPUT ($SIZE bytes, version $VERSION)"

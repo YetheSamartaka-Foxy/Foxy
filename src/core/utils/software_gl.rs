@@ -50,10 +50,7 @@ pub fn is_hardware_display(device_string: &str, device_id: &str) -> bool {
         return false;
     }
     let id = device_id.to_ascii_lowercase();
-    if id.contains("ven_1414") || id.contains(r"root\basicdisplay") {
-        return false;
-    }
-    true
+    !(id.contains("ven_1414") || id.contains(r"root\basicdisplay"))
 }
 
 pub fn mesa_libraries_beside_exe() -> bool {

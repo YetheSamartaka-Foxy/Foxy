@@ -475,11 +475,6 @@ fn sync_directory(directory: &Path) -> std::io::Result<()> {
     File::open(directory)?.sync_all()
 }
 
-#[cfg(unix)]
-fn replace_file(source: &Path, target: &Path) -> Result<(), AuthError> {
-    fs::rename(source, target).map_err(|_| AuthError::Storage)
-}
-
 #[cfg(windows)]
 fn remove_record_windows(directory: &Path, alias: &str, bytes: &[u8]) -> Result<(), AuthError> {
     use std::os::windows::ffi::OsStrExt;

@@ -234,8 +234,8 @@ Apache License 2.0 (Apache-2.0)
 ================================================================================
 
 Used by:
-  - windows-link 0.2.1
-  - windows-sys 0.61.2
+  - windows-link 0.101.0
+  - windows-sys 0.101.0
 
 --------------------------------------------------------------------------------
 
@@ -447,10 +447,13 @@ Apache License 2.0 (Apache-2.0)
 ================================================================================
 
 Used by:
-  - clap 4.6.7
-  - clap_builder 4.6.7
-  - clap_derive 4.6.7
-  - clap_lex 1.1.1
+  - anstream 1.0.1
+  - clap 4.6.10
+  - clap_builder 4.6.10
+  - clap_derive 4.6.9
+  - clap_lex 1.1.2
+  - env_filter 2.1.0
+  - env_logger 0.11.13
 
 --------------------------------------------------------------------------------
 
@@ -663,14 +666,11 @@ Apache License 2.0 (Apache-2.0)
 ================================================================================
 
 Used by:
-  - anstream 1.0.0
-  - anstyle-parse 1.0.0
-  - anstyle-query 1.1.5
-  - anstyle-wincon 3.0.11
-  - anstyle 1.0.14
-  - colorchoice 1.0.5
-  - env_filter 2.0.0
-  - env_logger 0.11.11
+  - anstyle-parse 1.0.1
+  - anstyle-query 1.1.6
+  - anstyle-wincon 3.0.12
+  - anstyle 1.0.15
+  - colorchoice 1.0.6
   - hex 0.4.3
   - is_terminal_polyfill 1.70.2
   - once_cell_polyfill 1.70.2
@@ -1309,7 +1309,7 @@ Apache License 2.0 (Apache-2.0)
 ================================================================================
 
 Used by:
-  - arrayvec 0.7.8
+  - arrayvec 0.7.9
   - cfg-if 1.0.5
   - crossbeam-deque 0.8.8
   - crossbeam-epoch 0.9.21
@@ -1317,12 +1317,12 @@ Used by:
   - either 1.19.0
   - glob 0.3.4
   - heck 0.5.0
-  - log 0.4.34
+  - log 0.4.35
   - rayon-core 1.13.0
   - rayon 1.12.0
-  - regex-automata 0.4.18
-  - regex-syntax 0.8.11
-  - regex 1.13.1
+  - regex-automata 0.4.19
+  - regex-syntax 0.8.12
+  - regex 1.13.2
   - unicode-width 0.2.3
 
 --------------------------------------------------------------------------------
@@ -1535,12 +1535,12 @@ Apache License 2.0 (Apache-2.0)
 ================================================================================
 
 Used by:
-  - block-buffer 0.12.1
-  - const-oid 0.10.2
-  - cpufeatures 0.3.1
+  - block-buffer 0.12.2
+  - const-oid 0.10.3
+  - cpufeatures 0.3.2
   - crypto-common 0.2.2
   - digest 0.11.3
-  - hybrid-array 0.4.15
+  - hybrid-array 0.4.16
   - md-5 0.11.0
   - sha1 0.11.0
 
@@ -1754,19 +1754,19 @@ Apache License 2.0 (Apache-2.0)
 ================================================================================
 
 Used by:
-  - anyhow 1.0.104
-  - blake3 1.8.7
-  - constant_time_eq 0.4.2
-  - itoa 1.0.18
+  - anyhow 1.0.105
+  - blake3 1.8.9
+  - constant_time_eq 0.6.2
+  - itoa 1.0.19
   - libc 0.2.191
   - portable-atomic 1.15.0
   - proc-macro2 1.0.107
   - quote 1.0.47
-  - serde 1.0.229
-  - serde_core 1.0.229
-  - serde_derive 1.0.229
-  - serde_json 1.0.154
-  - syn 3.0.9
+  - serde 1.0.230
+  - serde_core 1.0.230
+  - serde_derive 1.0.230
+  - serde_json 1.0.157
+  - syn 3.0.10
   - unicode-ident 1.0.27
   - utf8parse 0.2.2
 
@@ -1919,9 +1919,9 @@ MIT License (MIT)
 
 Used by:
   - aho-corasick 1.1.5
-  - jiff-core 0.1.1
-  - jiff 0.2.38
-  - memchr 2.8.3
+  - jiff-core 1.1.1
+  - jiff 1.1.1
+  - memchr 2.8.4
 
 --------------------------------------------------------------------------------
 
@@ -1987,7 +1987,7 @@ MIT License (MIT)
 ================================================================================
 
 Used by:
-  - console 0.16.6
+  - console 0.16.8
   - indicatif 0.18.6
 
 --------------------------------------------------------------------------------

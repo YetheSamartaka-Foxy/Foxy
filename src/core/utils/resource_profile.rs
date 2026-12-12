@@ -95,7 +95,9 @@ impl CommitCharge {
             "commit_limit={} commit_available={} pagefile={}",
             format_bytes(self.limit),
             format_bytes(self.available),
-            if self.has_pagefile(total_memory) {
+            if total_memory == 0 {
+                "<unknown>"
+            } else if self.has_pagefile(total_memory) {
                 "yes"
             } else {
                 "none"
@@ -127,21 +129,30 @@ pub(crate) struct ResourceProfile {
 
 impl ResourceProfile {
     pub(crate) fn sample() -> Self {
-        let mut system = System::new();
-        system.refresh_memory();
-        Self::from_memory(
-            system.total_memory(),
-            system.available_memory(),
-            system.used_swap(),
-        )
-        .with_commit(CommitCharge::sample())
-        .with_pressure_override(pressure_override())
+        let profile = match System::new() {
+            Ok(mut system) => {
+                system.refresh_memory();
+                Self::from_memory(
+                    system.total_memory(),
+                    system.available_memory(),
+                    system.used_swap(),
+                )
+            }
+            Err(error) => {
+                log::warn!("Memory information unavailable; using severe pressure limits: {error}");
+                Self::from_memory(0, 0, 0)
+            }
+        };
+        profile
+            .with_commit(CommitCharge::sample())
+            .with_pressure_override(pressure_override())
     }
 
     /// Commit only raises the tier without a pagefile: a pagefile Windows
     /// manages grows on demand, so its current limit understates the ceiling.
     fn with_commit(mut self, commit: Option<CommitCharge>) -> Self {
         if let Some(commit) = commit
+            && self.total_memory != 0
             && !commit.has_pagefile(self.total_memory)
         {
             self.pressure = self.pressure.max(available_pressure(commit.available));
@@ -178,9 +189,17 @@ impl ResourceProfile {
     }
 
     pub(crate) fn summary(&self) -> String {
+        let memory_available = self.total_memory != 0;
+        let memory = |value| {
+            if memory_available {
+                format_bytes(value)
+            } else {
+                "<unknown>".to_string()
+            }
+        };
         let memory_detail = match self.commit {
             Some(commit) => commit.summary(self.total_memory),
-            None => format!("swap_used={}", format_bytes(self.used_swap)),
+            None => format!("swap_used={}", memory(self.used_swap)),
         };
         format!(
             "pressure={}{} total={} available={} {memory_detail}",
@@ -190,8 +209,8 @@ impl ResourceProfile {
             } else {
                 ""
             },
-            format_bytes(self.total_memory),
-            format_bytes(self.available_memory),
+            memory(self.total_memory),
+            memory(self.available_memory),
         )
     }
 }
@@ -227,6 +246,22 @@ mod tests {
     fn very_low_available_memory_is_severe() {
         let profile = ResourceProfile::from_memory(16 * 1024 * 1024 * 1024, 1024 * 1024 * 1024, 0);
         assert_eq!(profile.pressure, ResourcePressure::Severe);
+    }
+
+    #[test]
+    fn unavailable_memory_uses_severe_limits_and_reports_unknown() {
+        let profile = ResourceProfile::from_memory(0, 0, 0);
+        assert_eq!(profile.pressure, ResourcePressure::Severe);
+        assert_eq!(
+            profile.summary(),
+            "pressure=severe total=<unknown> available=<unknown> swap_used=<unknown>"
+        );
+        assert!(
+            profile
+                .with_commit(commit(32, 1024))
+                .summary()
+                .ends_with("pagefile=<unknown>")
+        );
     }
 
     #[test]

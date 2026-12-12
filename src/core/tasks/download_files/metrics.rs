@@ -651,15 +651,19 @@ impl DownloadMetrics {
         let me = std::sync::Arc::clone(self);
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(1));
-            let process_pid = sysinfo::get_current_pid().ok();
-            let mut system = System::new();
-            if let Some(pid) = process_pid {
-                system.refresh_processes_specifics(
-                    ProcessesToUpdate::Some(&[pid]),
-                    true,
-                    ProcessRefreshKind::nothing().with_cpu().with_memory(),
-                );
-            }
+            let refresh_kind = ProcessRefreshKind::nothing().with_cpu().with_memory();
+            let mut process_probe = sysinfo::get_current_pid()
+                .and_then(|pid| {
+                    let mut system = System::new()?;
+                    system.refresh_processes_specifics(
+                        ProcessesToUpdate::Some(&[pid]),
+                        true,
+                        refresh_kind,
+                    );
+                    Ok((system, pid))
+                })
+                .inspect_err(|error| debug!("Download process sampling unavailable: {error}"))
+                .ok();
             let mut rates = RateSampler::new(telemetry_epoch);
             let written_at_start = crate::core::utils::file_io::bytes_written_total();
             loop {
@@ -693,30 +697,31 @@ impl DownloadMetrics {
                 let active_files = me.counters.active_files.load(Ordering::Relaxed);
                 let active_ranges = me.counters.active_ranges.load(Ordering::Relaxed);
                 let completed = me.counters.files_completed.load(Ordering::Relaxed);
-                let (cpu_percent, memory_bytes) = if let Some(pid) = process_pid {
-                    system.refresh_processes_specifics(
-                        ProcessesToUpdate::Some(&[pid]),
-                        true,
-                        ProcessRefreshKind::nothing().with_cpu().with_memory(),
-                    );
-                    system.process(pid).map_or((0.0, 0), |process| {
-                        (process.cpu_usage() as f64, process.memory())
+                let (cpu_percent, memory_bytes) = process_probe
+                    .as_mut()
+                    .and_then(|(system, pid)| {
+                        system.refresh_processes_specifics(
+                            ProcessesToUpdate::Some(&[*pid]),
+                            true,
+                            refresh_kind,
+                        );
+                        system
+                            .process(*pid)
+                            .map(|process| (process.cpu_usage() as f64, process.memory()))
                     })
-                } else {
-                    (0.0, 0)
-                };
+                    .unzip();
 
                 let memory_bytes = crate::ui::memory::sample_process_memory()
                     .task_manager_memory_bytes()
-                    .unwrap_or(memory_bytes);
+                    .or(memory_bytes);
                 debug!(
-                    "Download sample: speed={:.2} MB/s disk={:.2} MB/s interval_ms={} bytes={} cpu={:.1}% memory={} active_files={} active_ranges={} completed_files={}",
+                    "Download sample: speed={:.2} MB/s disk={:.2} MB/s interval_ms={} bytes={} cpu={} memory={} active_files={} active_ranges={} completed_files={}",
                     speed_mbps,
                     disk_mbps,
                     sample.elapsed.as_millis(),
                     sample.network_delta,
-                    cpu_percent,
-                    format_bytes(memory_bytes),
+                    cpu_percent.map_or_else(|| "<unknown>".to_string(), |cpu| format!("{cpu:.1}%")),
+                    memory_bytes.map_or_else(|| "<unknown>".to_string(), format_bytes),
                     active_files,
                     active_ranges,
                     completed
@@ -729,8 +734,8 @@ impl DownloadMetrics {
                             .as_millis() as u64,
                         download_bps: sample.network_bps as f64,
                         disk_write_bps: sample.disk_bps as f64,
-                        cpu_percent,
-                        memory_bytes,
+                        cpu_percent: cpu_percent.unwrap_or_default(),
+                        memory_bytes: memory_bytes.unwrap_or_default(),
                     });
                 }
                 if stopping {

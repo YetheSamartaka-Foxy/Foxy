@@ -1,0 +1,50 @@
+{
+  "id": "state-minimized-quick-check",
+  "kind": "perf",
+  "description": "Complete a clean local check and clear the repository worker while the Foxy window is minimized.",
+  "build": "release",
+  "harness": "gui",
+  "timeout_s": 60,
+  "origin": {
+    "root": "${RUN_DIR}/origin",
+    "port": 18185,
+    "synthetic": [
+      { "root": "${RUN_DIR}/origin", "seed": 20261211, "mods": 1, "files_per_mod": 2, "file_bytes": 131072, "repo_name": "RepoAlpha" }
+    ]
+  },
+  "repository": {
+    "name": "RepoAlpha",
+    "address": "http://127.0.0.1:18185/",
+    "path": "${RUN_DIR}/repo-alpha",
+    "space_id": null
+  },
+  "operations": [
+    { "op": "download", "setup_once": true, "wait_timeout_s": 30 },
+    { "op": "ui-walk", "label": "minimize", "steps": [
+      { "command": "window", "action": "minimize" }
+    ] },
+    { "op": "capture-origin-requests", "label": "before-check" },
+    { "op": "quick-check", "label": "minimized-check", "wait_timeout_s": 8, "expect_outcome": "completed", "expect": [
+      { "path": "breakdown.run_metrics.failed_pipelines", "equals": 0 },
+      { "path": "breakdown.run_metrics.hash_work_bytes", "equals": 0 },
+      { "path": "breakdown.run_metrics.tree_verify_runs", "equals": 0 }
+    ] },
+    { "op": "assert-origin-requests-unchanged", "label": "before-check" },
+    { "op": "ui-walk", "label": "restore", "steps": [
+      { "command": "assert", "field": "progress.busy", "equals": "false" },
+      { "command": "window", "action": "restore" }
+    ] },
+    { "op": "assert-pending-update-count", "minimum": 0, "maximum": 0 }
+  ],
+  "repetitions": 1,
+  "guards": {
+    "require_storage_class": "ssd",
+    "require_no_other_foxy": true,
+    "fail_on_db_wipe": true,
+    "max_run_gb": 1,
+    "oracle_command": [
+      "${REPO_ROOT}/target/release/foxy-testkit-oracle.exe",
+      "--repository-path", "${REPOSITORY_PATH}"
+    ]
+  }
+}

@@ -538,9 +538,9 @@ pub(super) async fn process_mods_upsert(
     }
     while ordered.is_some() || !pending.is_empty() {
         let mut staged = Vec::new();
-        let mut take = |result: Result<_, tokio::task::JoinError>| match result {
+        let mut take = |result: Result<Option<Result<_, Box<ModRecheckStats>>>, _>| match result {
             Ok(Some(Ok(files))) => staged.push(files),
-            Ok(Some(Err(stats))) => collected.push(stats),
+            Ok(Some(Err(stats))) => collected.push(*stats),
             Ok(None) => {}
             Err(err) => warn!("Mod file processing task failed: {}", err),
         };

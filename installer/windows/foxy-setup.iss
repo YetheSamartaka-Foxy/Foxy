@@ -1,4 +1,4 @@
-; Requires Inno Setup 6.7 or newer.
+; Build with Inno Setup 7.1.1.
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif

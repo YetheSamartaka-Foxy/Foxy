@@ -353,6 +353,17 @@ impl ContextRun<'_> {
     }
 
     fn second_process_game_use(&self, operation: &Value) -> Result<()> {
+        let timeout = Duration::from_secs(operation["wait_timeout_s"].as_u64().unwrap_or(30));
+        self.driver(
+            &[
+                "wait".into(),
+                "--busy-reason-cleared".into(),
+                "startup-sync".into(),
+                "--timeout-ms".into(),
+                timeout.as_millis().to_string(),
+            ],
+            timeout.saturating_add(Duration::from_secs(10)),
+        )?;
         let mut snapshots = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for path in operation["unchanged_paths"]
@@ -379,10 +390,7 @@ impl ContextRun<'_> {
             .arg("--json")
             .args(["game", "use", space_id]);
         launch::environment(&mut command, self.env);
-        let result = launch::process(
-            &mut command,
-            Duration::from_secs(operation["wait_timeout_s"].as_u64().unwrap_or(30)),
-        )?;
+        let result = launch::process(&mut command, timeout)?;
         ensure!(
             result.status.code() == Some(6),
             "Second process exited {:?}; expected DATABASE_BUSY (6)",

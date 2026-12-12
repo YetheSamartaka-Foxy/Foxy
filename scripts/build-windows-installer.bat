@@ -33,7 +33,7 @@ if not defined APP_VERSION (
 if not exist dist mkdir dist
 
 echo [1/2] Building Windows release...
-cargo build --release --target x86_64-pc-windows-msvc
+cargo build --release --locked --bin Foxy --target x86_64-pc-windows-msvc
 if errorlevel 1 (
     echo Error: Windows release build failed.
     popd
@@ -48,8 +48,16 @@ if errorlevel 1 (
     exit /b 1
 )
 
+set "FOXY_INSTALLER_PATH=dist\Foxy-%APP_VERSION%-setup.exe"
+powershell.exe -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; $path = $env:FOXY_INSTALLER_PATH; $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant(); Set-Content -LiteralPath ($path + '.sha256') -Value ($hash + '  ' + [IO.Path]::GetFileName($path) + [char]10) -Encoding Ascii -NoNewline"
+if errorlevel 1 (
+    echo Error: Windows installer checksum failed.
+    popd
+    exit /b 1
+)
+
 echo.
-echo Built installer: dist\Foxy-%APP_VERSION%-setup.exe
+echo Built installer: %FOXY_INSTALLER_PATH%
 
 popd
 endlocal

@@ -4,10 +4,10 @@
 name = "i18n-checker"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.96"
+rust-version = "1.100.1"
 publish = false
 description = "Dev helpers: locale JSON validation and targeted translation batch application"
 default-run = "i18n-checker"
 
 [dependencies]
-serde_json = "1.0.154"
+serde_json = "1.0.157"

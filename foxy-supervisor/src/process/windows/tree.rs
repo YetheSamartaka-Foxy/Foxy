@@ -74,12 +74,8 @@ impl JobTreeObservation {
             }
         }
         let final_accounting = query_accounting(job)?;
-        if final_accounting.ActiveProcesses != 0
-            || final_accounting.TotalProcesses as usize != self.member_count
-        {
-            return Ok(false);
-        }
-        Ok(true)
+        Ok(final_accounting.ActiveProcesses == 0
+            && final_accounting.TotalProcesses as usize == self.member_count)
     }
 
     fn member_for_pid(&mut self, job: HANDLE, pid: ULONG_PTR) -> io::Result<()> {

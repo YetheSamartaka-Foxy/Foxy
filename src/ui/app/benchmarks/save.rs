@@ -41,9 +41,6 @@ fn process_start_wall() -> DateTime<Local> {
 
 fn describe_machine(record: &mut BenchmarkRecord) {
     use sysinfo::{CpuRefreshKind, MemoryRefreshKind, System};
-    let mut system = System::new();
-    system.refresh_cpu_list(CpuRefreshKind::nothing());
-    system.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
     record.machine.os = format!(
         "{} {}",
         System::name().unwrap_or_default(),
@@ -51,14 +48,18 @@ fn describe_machine(record: &mut BenchmarkRecord) {
     )
     .trim()
     .to_owned();
-    record.machine.cpu = system
-        .cpus()
-        .first()
-        .map(|cpu| cpu.brand().trim().to_owned())
-        .unwrap_or_default();
-    record.machine.cpu_cores = System::physical_core_count().unwrap_or_else(|| system.cpus().len());
-    record.machine.cpu_threads = system.cpus().len();
-    record.machine.total_memory_bytes = system.total_memory();
+    if let Ok(mut system) = System::new() {
+        system.refresh_cpu_list(CpuRefreshKind::nothing());
+        system.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
+        record.machine.cpu = system
+            .cpus()
+            .first()
+            .map(|cpu| cpu.brand().trim().to_owned())
+            .unwrap_or_default();
+        record.machine.cpu_threads = system.cpus().len();
+        record.machine.total_memory_bytes = system.total_memory();
+    }
+    record.machine.cpu_cores = System::physical_core_count().unwrap_or(record.machine.cpu_threads);
     record.machine.repository_storage_class =
         crate::core::tasks::calculate_hashes::detect_storage_class_for_path(
             &record.repository.local_path,

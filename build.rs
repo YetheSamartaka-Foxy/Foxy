@@ -72,7 +72,14 @@ fn copy_steamworks_redistributable() {
         return;
     };
 
-    let Some(profile_dir) = out_dir.ancestors().nth(3) else {
+    let Some(build_dir) = out_dir
+        .ancestors()
+        .skip(2)
+        .find(|path| path.file_name().is_some_and(|name| name == "build"))
+    else {
+        return;
+    };
+    let Some(profile_dir) = build_dir.parent() else {
         return;
     };
 
@@ -83,7 +90,7 @@ fn copy_steamworks_redistributable() {
     };
 
     for name in names {
-        let Some(source) = find_steamworks_redistributable(profile_dir, name) else {
+        let Some(source) = find_steamworks_redistributable(build_dir, name) else {
             continue;
         };
         let destination = profile_dir.join(name);
@@ -96,15 +103,24 @@ fn copy_steamworks_redistributable() {
     }
 }
 
-fn find_steamworks_redistributable(profile_dir: &Path, name: &str) -> Option<PathBuf> {
-    let entries = std::fs::read_dir(profile_dir.join("build")).ok()?;
+fn find_steamworks_redistributable(build_dir: &Path, name: &str) -> Option<PathBuf> {
+    let in_output = |path: PathBuf| {
+        let candidate = path.join("out").join(name);
+        candidate.is_file().then_some(candidate)
+    };
+    let entries = std::fs::read_dir(build_dir).ok()?;
     entries.flatten().find_map(|entry| {
         let file_name = entry.file_name();
-        if !file_name.to_string_lossy().starts_with("steamworks-sys-") {
-            return None;
+        if file_name == "steamworks-sys" {
+            std::fs::read_dir(entry.path())
+                .ok()?
+                .flatten()
+                .find_map(|artifact| in_output(artifact.path()))
+        } else if file_name.to_string_lossy().starts_with("steamworks-sys-") {
+            in_output(entry.path())
+        } else {
+            None
         }
-        let candidate = entry.path().join("out").join(name);
-        candidate.is_file().then_some(candidate)
     })
 }
 

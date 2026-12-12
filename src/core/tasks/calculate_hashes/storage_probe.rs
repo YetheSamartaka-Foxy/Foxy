@@ -49,9 +49,8 @@ impl ReadMeasurement {
 }
 
 fn volume_key(path: &Path) -> Option<String> {
-    let disks = Disks::new_with_refreshed_list();
+    let disks = Disks::new_with_refreshed_list().ok()?;
     let disk = disks
-        .list()
         .iter()
         .filter(|disk| storage_path_starts_with_mount(path, disk.mount_point()))
         .max_by_key(|disk| disk.mount_point().as_os_str().len())?;

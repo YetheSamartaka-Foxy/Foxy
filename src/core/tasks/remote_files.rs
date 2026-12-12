@@ -611,9 +611,13 @@ async fn failed_mod_fetch(
     context: &FoxyContext,
     mod_parent: &FoxyMod,
     duration: std::time::Duration,
-) -> ModRecheckStats {
+) -> Box<ModRecheckStats> {
     invalidate_failed_mod_manifest(context, mod_parent).await;
-    empty_recheck_stats(mod_parent, zero_fetch_timing(), duration)
+    Box::new(empty_recheck_stats(
+        mod_parent,
+        zero_fetch_timing(),
+        duration,
+    ))
 }
 
 pub(crate) async fn invalidate_failed_mod_manifest(context: &FoxyContext, mod_parent: &FoxyMod) {
@@ -638,7 +642,7 @@ pub(crate) async fn fetch_mod_file_manifest(
     repository_parent: Arc<FoxyRepository>,
     mod_parent: Arc<FoxyMod>,
     remote_version_changed: bool,
-) -> Result<StagedModFiles, ModRecheckStats> {
+) -> Result<StagedModFiles, Box<ModRecheckStats>> {
     let mod_start = Instant::now();
     let is_foxy_mode = repository_parent.foxy_mode.is_foxy();
     let fresh = remote_version_changed

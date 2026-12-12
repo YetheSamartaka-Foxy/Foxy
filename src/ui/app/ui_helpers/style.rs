@@ -624,7 +624,7 @@ impl Foxy {
         ctx: &egui::Context,
     ) {
         // Atlas changes invalidate cached galley UVs even when layout inputs stay the same.
-        let size = ctx.fonts(|fonts| fonts.font_image_size());
+        let size = ctx.fonts(|fonts| fonts.font_image_resolution());
         let pixels_per_point = ctx.pixels_per_point();
         if size == self.last_font_image_size
             && pixels_per_point.to_bits() == self.last_font_pixels_per_point.to_bits()
@@ -677,7 +677,7 @@ impl Foxy {
             visuals.window_fill = cache.card_bg;
             visuals.extreme_bg_color = cache.card_bg;
             visuals.text_edit_bg_color = Some(cache.card_bg);
-            visuals.code_bg_color = cache.card_bg;
+            visuals.code.bg_color = cache.card_bg;
             visuals.widgets.noninteractive.bg_fill = cache.card_bg;
             visuals.widgets.noninteractive.weak_bg_fill = cache.card_bg;
         }
@@ -724,6 +724,7 @@ impl Foxy {
         ctx.set_visuals_of(egui::Theme::Dark, visuals.clone());
         ctx.set_visuals_of(egui::Theme::Light, visuals);
         ctx.global_style_mut(|style| {
+            style.spacing.item_spacing.y = 3.0;
             style.spacing.button_padding = egui::vec2(4.0, 1.0);
             style.spacing.interact_size.x = style.spacing.interact_size.x.max(44.0);
             style.spacing.interact_size.y = style.spacing.interact_size.y.max(28.0);
@@ -896,7 +897,7 @@ mod tests {
                 assert!(
                     fonts
                         .image()
-                        .pixels
+                        .pixels()
                         .iter()
                         .all(|pixel| { pixel.r() == pixel.g() && pixel.g() == pixel.b() })
                 );
@@ -1027,6 +1028,7 @@ mod tests {
             }
 
             let spacing = &ctx.global_style().spacing;
+            assert_eq!(spacing.item_spacing.y, 3.0);
             assert!(spacing.interact_size.x >= 44.0);
             assert!(spacing.interact_size.y >= 28.0);
         }

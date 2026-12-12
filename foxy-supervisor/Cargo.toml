@@ -2,20 +2,20 @@
 name = "foxy-supervisor"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.96"
+rust-version = "1.100.1"
 publish = false
 license-file = "../LICENSE"
 
 [dependencies]
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 dirs = "7.0.0"
-serde_json = "1.0.154"
-blake3 = "1.8.7"
+serde_json = "1.0.157"
+blake3 = "1.8.9"
 tempfile = "3.27.0"
-rand = "0.10.3"
+rand = "0.10.5"
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+libc = "0.2.191"
 
 [target.'cfg(windows)'.dependencies]
 winapi = { version = "0.3.9", features = ["aclapi", "accctrl", "fileapi", "handleapi", "ioapiset", "jobapi2", "minwinbase", "namedpipeapi", "processthreadsapi", "securitybaseapi", "stringapiset", "synchapi", "winbase", "winerror", "winnt"] }

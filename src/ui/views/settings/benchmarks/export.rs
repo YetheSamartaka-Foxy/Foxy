@@ -19,8 +19,8 @@ fn encode_png(image: &egui::ColorImage) -> Result<Vec<u8>, String> {
     image::write_buffer_with_format(
         &mut buffer,
         image.as_raw(),
-        image.size[0] as u32,
-        image.size[1] as u32,
+        image.width() as u32,
+        image.height() as u32,
         image::ColorType::Rgba8,
         image::ImageFormat::Png,
     )
@@ -102,7 +102,7 @@ impl Foxy {
                 {
                     let bounds = egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
-                        egui::Vec2::new(image.size[0] as f32 / ppp, image.size[1] as f32 / ppp),
+                        egui::Vec2::new(image.width() as f32 / ppp, image.height() as f32 / ppp),
                     );
                     let rect = rect.intersect(bounds);
                     if rect.width() >= 4.0 && rect.height() >= 4.0 {

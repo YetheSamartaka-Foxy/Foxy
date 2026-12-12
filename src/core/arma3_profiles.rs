@@ -692,7 +692,13 @@ pub fn is_arma3_running() -> bool {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let system = sysinfo::System::new_all();
+        let system = match sysinfo::System::new_all() {
+            Ok(system) => system,
+            Err(error) => {
+                log::warn!("Could not verify that Arma 3 has stopped: {error}");
+                return true;
+            }
+        };
         system.processes().values().any(|process| {
             process
                 .name()

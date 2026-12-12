@@ -173,7 +173,7 @@ i18n provides the infrastructure: keys, translation files, formatting helpers. L
 - RTL locales are Arabic (`ar.json`), Persian (`fa.json`), Urdu (`ur.json`), and Hebrew (`he.json`). Their `LocaleFormat` sets `TextDirection::Rtl`.
 - RTL-aware layout helpers (`content_layout`, `trailing_layout`, `leading_align2`, `is_rtl`) in `src/ui/i18n.rs` drive widget placement. Use them instead of hardcoded `Layout::left_to_right` or `Layout::right_to_left`.
 - Do not assume left-to-right text direction in new layout code. Avoid hardcoded directional padding or margins where a mirrored layout would break.
-- Foxy pins the egui 0.37.0 backport of emilk/egui#8577 for bidirectional shaping and row placement. Keep source strings, search input and accessible values in logical Unicode order. The renderer handles visual ordering, including mixed Arabic or Hebrew with Latin text and numbers.
+- Foxy vendors egui and epaint with a port of emilk/egui#8577 for bidirectional shaping and row placement. Keep source strings, search input and accessible values in logical Unicode order. The renderer handles visual ordering, including mixed Arabic or Hebrew with Latin text and numbers.
 - Caret navigation within RTL runs uses logical character order. AccessKit receives logical text values and egui currently marks its text runs as left-to-right. Test wrapped rendering, logical text and AccessKit values when updating the egui pin.
 - Bundled Arabic font: `src/ui/fonts/NotoSansArabic-Regular.ttf` is loaded as a proportional fallback in `Foxy::new` so Arabic, Persian, and Urdu glyphs render correctly.
 - Bundled Hebrew font: `src/ui/fonts/NotoSansHebrew-Regular.ttf` is loaded as a proportional fallback for Hebrew glyphs.

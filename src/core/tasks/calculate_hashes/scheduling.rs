@@ -465,7 +465,10 @@ fn storage_class_mounts() -> StorageClassMounts {
 }
 
 fn refresh_storage_class_mounts() -> StorageClassMounts {
-    Disks::new_with_refreshed_list()
+    let Ok(disks) = Disks::new_with_refreshed_list() else {
+        return Vec::new();
+    };
+    disks
         .iter()
         .map(|disk| {
             let kind = format!("{:?}", disk.kind()).to_ascii_lowercase();

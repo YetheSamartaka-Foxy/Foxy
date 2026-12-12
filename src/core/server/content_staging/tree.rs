@@ -42,7 +42,7 @@ pub(in crate::core::server) fn safe_component(name: &str) -> bool {
         return false;
     }
     let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
-    if matches!(
+    !matches!(
         stem.as_str(),
         "CON"
             | "PRN"
@@ -72,10 +72,7 @@ pub(in crate::core::server) fn safe_component(name: &str) -> bool {
             | "LPT¹"
             | "LPT²"
             | "LPT³"
-    ) {
-        return false;
-    }
-    true
+    )
 }
 
 pub(in crate::core::server) fn parse_relative(value: &str) -> Result<PathBuf, Error> {

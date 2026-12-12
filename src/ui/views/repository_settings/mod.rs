@@ -1026,15 +1026,14 @@ impl Foxy {
         }
 
         self.pending_profile_confirm_action = None;
-        let success_message: &str;
         let repo = &mut self.repository_view_state.repositories[repo_index];
-        match action {
+        let success_message = match action {
             ProfileConfirmAction::Delete { profile_name } => {
                 repo.profiles.retain(|p| p.name != profile_name);
                 repo.selected_profile = None;
                 self.save_repositories();
                 info!("Deleted profile {}", profile_name);
-                success_message = "Profile deleted.";
+                "Profile deleted."
             }
             ProfileConfirmAction::Reset {
                 profile_name: Some(name),
@@ -1065,7 +1064,7 @@ impl Foxy {
                     self.save_repositories();
                     info!("Reset profile {} to defaults", name);
                 }
-                success_message = "Profile reset to defaults.";
+                "Profile reset to defaults."
             }
             ProfileConfirmAction::Reset {
                 profile_name: None, ..
@@ -1106,9 +1105,9 @@ impl Foxy {
                 repo.external_addon_client_side.clear();
                 self.save_repositories();
                 info!("Reset repository settings to defaults");
-                success_message = "Repository settings reset to defaults.";
+                "Repository settings reset to defaults."
             }
-        }
+        };
         self.show_success_toast(self.t(success_message));
     }
 

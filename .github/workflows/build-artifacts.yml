@@ -49,7 +49,7 @@ jobs:
 
     steps:
       - name: Checkout selected ref
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
 
@@ -76,11 +76,10 @@ jobs:
 
       - name: Install Rust toolchain
         run: |
-          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
-          rustup default stable
+          rustup toolchain install --no-self-update --profile minimal --component rustfmt --component clippy
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@v2.9.3
 
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -99,7 +98,7 @@ jobs:
 
     steps:
       - name: Checkout selected ref
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
 
@@ -114,16 +113,15 @@ jobs:
       - name: Install Rust toolchain
         shell: pwsh
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          rustup toolchain install --no-self-update --profile minimal
           rustup target add x86_64-pc-windows-msvc
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@v2.9.3
 
       - name: Build Windows release
         shell: pwsh
-        run: cargo build --release --target x86_64-pc-windows-msvc
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc
 
       # Stage the redistributable beside the exe for the Workshop helper and installer.
       - name: Stage Steamworks redistributable
@@ -144,7 +142,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Foxy.exe failed to start (exit $LASTEXITCODE)" }
 
       - name: Upload Windows artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: Foxy-windows-${{ steps.vars.outputs.short_sha }}
           path: |
@@ -167,7 +165,19 @@ jobs:
       - name: Install Inno Setup
         if: ${{ inputs.build_installers }}
         shell: pwsh
-        run: choco install innosetup --version=6.7.1 -y --no-progress
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'innosetup-7.1.1-x64.exe'
+          $installDir = Join-Path $env:RUNNER_TEMP 'Inno Setup 7'
+          $expected = '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $setup
+          if ((Get-FileHash $setup -Algorithm SHA256).Hash -ne $expected) {
+            throw 'Inno Setup installer SHA-256 mismatch'
+          }
+          $process = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=`"$installDir`"" -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0 -or -not (Test-Path (Join-Path $installDir 'ISCC.exe'))) {
+            throw "Inno Setup installation failed (exit $($process.ExitCode))"
+          }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $installDir -Encoding UTF8
 
       - name: Build Windows installer
         if: ${{ inputs.build_installers }}
@@ -177,13 +187,19 @@ jobs:
           iscc /DAppVersion="${{ steps.version.outputs.app_version }}" `
                /DSourceDir="..\..\target\x86_64-pc-windows-msvc\release" `
                installer/windows/foxy-setup.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed (exit $LASTEXITCODE)" }
+          $asset = Get-Item -LiteralPath 'dist/Foxy-${{ steps.version.outputs.app_version }}-setup.exe'
+          $hash = (Get-FileHash -LiteralPath $asset.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath "$($asset.FullName).sha256" -Value "$hash  $($asset.Name)`n" -Encoding ascii -NoNewline
 
       - name: Upload Windows installer
         if: ${{ inputs.build_installers }}
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: Foxy-installer-windows-${{ steps.vars.outputs.short_sha }}
-          path: dist/Foxy-*-setup.exe
+          path: |
+            dist/Foxy-*-setup.exe
+            dist/Foxy-*-setup.exe.sha256
           if-no-files-found: error
           retention-days: 30
 
@@ -195,7 +211,7 @@ jobs:
 
     steps:
       - name: Checkout selected ref
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
 
@@ -229,15 +245,14 @@ jobs:
 
       - name: Install Rust toolchain
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          rustup toolchain install --no-self-update --profile minimal
           rustup target add x86_64-unknown-linux-gnu
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@v2.9.3
 
       - name: Build Linux release
-        run: cargo build --release --target x86_64-unknown-linux-gnu
+        run: cargo build --release --locked --target x86_64-unknown-linux-gnu
 
       # The DT_NEEDED library must sit beside the binary for its $ORIGIN rpath;
       # Linux has no delay-load equivalent.
@@ -260,7 +275,7 @@ jobs:
           ./Foxy version
 
       - name: Upload Linux artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: Foxy-linux-${{ steps.vars.outputs.short_sha }}
           path: |
@@ -286,13 +301,18 @@ jobs:
             src/ui/icons/foxy_256.png \
             dist/Foxy-${{ steps.version.outputs.app_version }}-linux-x86_64-installer.sh \
             ${{ steps.version.outputs.app_version }}
+          cd dist
+          asset=Foxy-${{ steps.version.outputs.app_version }}-linux-x86_64-installer.sh
+          sha256sum -c "$asset.sha256"
 
       - name: Upload Linux installer
         if: ${{ inputs.build_installers }}
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: Foxy-installer-linux-${{ steps.vars.outputs.short_sha }}
-          path: dist/Foxy-*-linux-*-installer.sh
+          path: |
+            dist/Foxy-*-linux-*-installer.sh
+            dist/Foxy-*-linux-*-installer.sh.sha256
           if-no-files-found: error
           retention-days: 30
 
@@ -304,7 +324,7 @@ jobs:
 
     steps:
       - name: Checkout selected ref
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
 
@@ -319,16 +339,15 @@ jobs:
       - name: Install Rust toolchain
         shell: pwsh
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          rustup toolchain install --no-self-update --profile minimal
           rustup target add x86_64-pc-windows-msvc
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@v2.9.3
 
       - name: Build server-backend-cli Windows release
         shell: pwsh
-        run: cargo build --release --package foxy-server-backend-cli --target x86_64-pc-windows-msvc
+        run: cargo build --release --locked --package foxy-server-backend-cli --target x86_64-pc-windows-msvc
 
       - name: Prepare server-backend-cli Windows licenses
         shell: pwsh
@@ -337,7 +356,7 @@ jobs:
           Copy-Item -LiteralPath foxy-server-backend-cli/THIRD-PARTY-LICENSES.txt -Destination target/x86_64-pc-windows-msvc/release/THIRD-PARTY-LICENSES.txt
 
       - name: Upload server-backend-cli Windows artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: foxy-server-backend-cli-windows-${{ steps.vars.outputs.short_sha }}
           path: |
@@ -355,7 +374,7 @@ jobs:
 
     steps:
       - name: Checkout selected ref
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
 
@@ -368,15 +387,14 @@ jobs:
 
       - name: Install Rust toolchain
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          rustup toolchain install --no-self-update --profile minimal
           rustup target add x86_64-unknown-linux-gnu
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@v2.9.3
 
       - name: Build server-backend-cli Linux release
-        run: cargo build --release --package foxy-server-backend-cli --target x86_64-unknown-linux-gnu
+        run: cargo build --release --locked --package foxy-server-backend-cli --target x86_64-unknown-linux-gnu
 
       - name: Prepare server-backend-cli Linux artifact
         run: |
@@ -387,7 +405,7 @@ jobs:
           chmod +x dist/foxy-server-backend-cli
 
       - name: Upload server-backend-cli Linux artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: foxy-server-backend-cli-linux-${{ steps.vars.outputs.short_sha }}
           path: |

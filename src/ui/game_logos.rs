@@ -151,7 +151,7 @@ impl GameLogoTextures {
         let Some(texture) = self.texture(&ctx, logo, dark_mode) else {
             return ui.label(" ");
         };
-        let texture_size = texture.size_vec2();
+        let texture_size = texture.resolution_vec2();
         let aspect = if texture_size.y > 0.0 {
             texture_size.x / texture_size.y
         } else {
