@@ -218,6 +218,9 @@ impl Foxy {
             self.clear_progress_event_history();
             if mode != SyncMode::Download || discard_prepared_queue {
                 self.cleanup_plan_files.clear();
+                self.cleanup_plan_repo = None;
+                self.cleanup_plan_addons.clear();
+                self.skipped_cleanup_addons.clear();
             }
             self.hash_evidence_state = None;
             self.hash_evidence_notice_open = false;
@@ -421,6 +424,14 @@ impl Foxy {
                     operation_id: api::next_operation_id("repo-sync"),
                     prepare_download_plan,
                     backup_local_drift: self.backup_local_drift_requested,
+                    skip_cleanup_addons: if mode == SyncMode::Download
+                        && self.cleanup_plan_repo.as_ref().is_some_and(|(url, path)| {
+                            url == &normalized_repo_url && path == &repo_path_key
+                        }) {
+                        self.skipped_cleanup_addons.clone()
+                    } else {
+                        std::collections::HashSet::new()
+                    },
                     enrolled_link_targets: if mode == SyncMode::Download {
                         std::mem::take(&mut self.enrolled_link_targets)
                     } else {

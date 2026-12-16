@@ -73,8 +73,9 @@ pub use startup_diagnostics::{
 };
 pub use sync_pipeline::spawn_repository_sync;
 pub use types::{
-    FileDiffKind, FileDiffSummary, FsChangeEvent, LogEntry, ModDiffSummary, ProgressEvent,
-    QuickScanProgressEvent, QuickScanResult, RepositorySyncOptions, SyncMode, UpdateNotice,
+    CleanupPlanAddon, FileDiffKind, FileDiffSummary, FsChangeEvent, LogEntry, ModDiffSummary,
+    ProgressEvent, QuickScanProgressEvent, QuickScanResult, RepositorySyncOptions, SyncMode,
+    UpdateNotice,
 };
 
 #[cfg(test)]

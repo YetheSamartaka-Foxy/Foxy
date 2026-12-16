@@ -516,13 +516,10 @@ pub(crate) fn suspect_local_path_mismatch(summary: &LocalPathAvailability) -> bo
         return false;
     }
 
-    if summary.layout_mismatch_suspected() {
-        return true;
-    }
-
     // A populated shared root does not mean this repository was downloaded.
+    // Existing addon folders with misplaced content flow into diff and per-addon cleanup confirmation.
     if summary.missing_files == summary.expected_files {
-        return summary.had_prior_local_state;
+        return summary.had_prior_local_state && !summary.layout_mismatch_suspected();
     }
 
     // Shared present addons and repository rollups do not prove missing content
@@ -1011,7 +1008,7 @@ mod tests {
         assert_eq!(summary.missing_files, 20);
         assert_eq!(summary.addons_with_disk_content_unresolved, 2);
         assert!(summary.layout_mismatch_suspected());
-        assert!(suspect_local_path_mismatch(&summary));
+        assert!(!suspect_local_path_mismatch(&summary));
         assert!(!summary.sample_unresolved_disk_paths.is_empty());
     }
 
@@ -1394,17 +1391,21 @@ mod tests {
     }
 
     #[test]
-    fn suspect_true_on_layout_mismatch_even_below_ratio() {
+    fn suspect_false_on_layout_mismatch_below_missing_ratio() {
         let mut summary = availability(true, 4, 0, 40, 12, true);
         summary.addons_with_disk_content_unresolved = 1;
-        assert!(suspect_local_path_mismatch(&summary));
+        assert!(!suspect_local_path_mismatch(&summary));
     }
 
     #[test]
-    fn suspect_layout_mismatch_overrides_all_missing_without_prior_state() {
-        let mut summary = availability(true, 2, 0, 20, 20, false);
-        summary.addons_with_disk_content_unresolved = 2;
-        assert!(suspect_local_path_mismatch(&summary));
+    fn suspect_false_on_all_missing_when_layout_mismatch_detected() {
+        let mut without_state = availability(true, 2, 0, 20, 20, false);
+        without_state.addons_with_disk_content_unresolved = 2;
+        assert!(!suspect_local_path_mismatch(&without_state));
+
+        let mut with_state = availability(true, 2, 0, 20, 20, true);
+        with_state.addons_with_disk_content_unresolved = 2;
+        assert!(!suspect_local_path_mismatch(&with_state));
     }
 
     #[test]

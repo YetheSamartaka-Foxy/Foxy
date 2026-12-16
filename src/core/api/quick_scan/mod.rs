@@ -23,8 +23,8 @@ pub use worker::{
 pub(crate) use worker::{RemoteFreshness, remote_freshness};
 
 pub(crate) use content_hash::{
-    refresh_content_hashes_for_file_ids, refresh_content_hashes_for_repository,
-    refresh_content_hashes_for_tree_files,
+    refresh_addon_folder_content_hashes_for_mods, refresh_content_hashes_for_file_ids,
+    refresh_content_hashes_for_repository, refresh_content_hashes_for_tree_files,
 };
 pub(crate) use diff::{
     PreHashedFiles, quick_local_change_diff, quick_local_change_diff_with_prehashed,
@@ -60,4 +60,5 @@ pub(super) use removed_files::{preserve_removed_file_diffs, removed_managed_file
 pub(super) use unexpected_files::delete_unexpected_local_files;
 pub(super) use unexpected_files::{
     collect_cleanup_conflict_candidate_paths_for_repo_mods, collect_unexpected_files_for_repo_mods,
+    prune_empty_cleanup_dirs,
 };

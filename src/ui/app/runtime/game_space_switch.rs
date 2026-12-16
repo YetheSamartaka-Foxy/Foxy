@@ -810,6 +810,9 @@ impl Foxy {
         self.pending_retained_file_removal = None;
         self.enrolled_link_targets.clear();
         self.cleanup_plan_files.clear();
+        self.cleanup_plan_repo = None;
+        self.cleanup_plan_addons.clear();
+        self.skipped_cleanup_addons.clear();
         self.pending_link_target_sync = None;
         self.pending_link_target_previews = None;
         self.link_target_preview_bypass_once = false;

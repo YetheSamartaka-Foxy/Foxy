@@ -305,6 +305,84 @@ async fn collect_unexpected_files_for_repo_mods_against(
     by_mod
 }
 
+/// Remove now-empty subdirectories left behind by cleaned-up unexpected files,
+/// strictly beneath each addon's root directory and never removing the addon root itself.
+pub(crate) async fn prune_empty_cleanup_dirs(
+    addon_roots: &HashMap<String, String>,
+    unexpected_by_mod: &HashMap<String, Vec<String>>,
+) -> HashSet<String> {
+    if unexpected_by_mod.is_empty() || addon_roots.is_empty() {
+        return HashSet::new();
+    }
+    let work: Vec<(String, String, Vec<String>)> = unexpected_by_mod
+        .iter()
+        .filter_map(|(mod_name, paths)| {
+            let key = mod_name.to_lowercase();
+            let root = addon_roots.get(&key)?.trim();
+            if root.is_empty() || paths.is_empty() {
+                return None;
+            }
+            Some((key, root.to_string(), paths.clone()))
+        })
+        .collect();
+    if work.is_empty() {
+        return HashSet::new();
+    }
+
+    tokio::task::spawn_blocking(move || {
+        let mut pruned_mods: HashSet<String> = HashSet::new();
+        for (mod_key, addon_root, paths) in work {
+            let root_key = normalize_path_for_match(&addon_root);
+            if root_key.is_empty() {
+                continue;
+            }
+            let root_prefix = format!("{root_key}/");
+            let mut candidate_dirs: Vec<PathBuf> = paths
+                .iter()
+                .filter_map(|path| Path::new(path).parent().map(Path::to_path_buf))
+                .collect();
+            candidate_dirs.sort_by(|a, b| {
+                b.components()
+                    .count()
+                    .cmp(&a.components().count())
+                    .then_with(|| b.as_os_str().cmp(a.as_os_str()))
+            });
+            candidate_dirs.dedup();
+
+            let mut mod_pruned = false;
+            for start_dir in candidate_dirs {
+                let mut current = start_dir;
+                loop {
+                    let current_key = normalize_path_for_match(&current.to_string_lossy());
+                    if current_key == root_key || !current_key.starts_with(&root_prefix) {
+                        break;
+                    }
+                    let Ok(meta) = std::fs::symlink_metadata(&current) else {
+                        break;
+                    };
+                    if meta.file_type().is_symlink() || !meta.is_dir() {
+                        break;
+                    }
+                    if std::fs::remove_dir(&current).is_err() {
+                        break;
+                    }
+                    mod_pruned = true;
+                    let Some(parent) = current.parent() else {
+                        break;
+                    };
+                    current = parent.to_path_buf();
+                }
+            }
+            if mod_pruned {
+                pruned_mods.insert(mod_key);
+            }
+        }
+        pruned_mods
+    })
+    .await
+    .unwrap_or_default()
+}
+
 /// Run synchronous deletions in spawn_blocking to keep filesystem I/O off the async runtime.
 #[cfg(test)]
 pub(crate) async fn delete_unexpected_local_files(
@@ -501,5 +579,58 @@ mod tests {
             .is_none()
         );
         assert!(context.hash_evidence.is_incomplete());
+    }
+
+    #[tokio::test]
+    async fn prune_empty_cleanup_dirs_removes_nested_empty_subdirs_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let addon_root = dir.path().join("@mod_nested");
+        let nested_workshop = addon_root.join("nested_item").join("sub");
+        let sibling_keep = addon_root.join("addons");
+        fs::create_dir_all(&nested_workshop).unwrap();
+        fs::create_dir_all(&sibling_keep).unwrap();
+        let kept_file = sibling_keep.join("core.pbo");
+        fs::write(&kept_file, b"ok").unwrap();
+        let removed_path = nested_workshop.join("nested_asset.paa");
+
+        let mut roots = HashMap::new();
+        roots.insert(
+            "@mod_nested".to_string(),
+            addon_root.to_string_lossy().to_string(),
+        );
+        let mut unexpected = HashMap::new();
+        unexpected.insert(
+            "@mod_nested".to_string(),
+            vec![removed_path.to_string_lossy().to_string()],
+        );
+
+        let pruned = prune_empty_cleanup_dirs(&roots, &unexpected).await;
+        assert!(pruned.contains("@mod_nested"));
+        assert!(!addon_root.join("nested_item").exists());
+        assert!(addon_root.exists());
+        assert!(kept_file.exists());
+    }
+
+    #[tokio::test]
+    async fn prune_empty_cleanup_dirs_preserves_addon_root_even_when_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let addon_root = dir.path().join("@mod_empty");
+        fs::create_dir_all(&addon_root).unwrap();
+        let removed_path = addon_root.join("extra.txt");
+
+        let mut roots = HashMap::new();
+        roots.insert(
+            "@mod_empty".to_string(),
+            addon_root.to_string_lossy().to_string(),
+        );
+        let mut unexpected = HashMap::new();
+        unexpected.insert(
+            "@mod_empty".to_string(),
+            vec![removed_path.to_string_lossy().to_string()],
+        );
+
+        let pruned = prune_empty_cleanup_dirs(&roots, &unexpected).await;
+        assert!(pruned.is_empty());
+        assert!(addon_root.exists());
     }
 }

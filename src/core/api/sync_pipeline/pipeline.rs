@@ -5,8 +5,9 @@ use super::super::quick_scan::{
     collect_hashable_files_with_missing_local_tree_hashes, collect_repo_download_targets,
     collect_targeted_init_content_baseline_files, collect_unexpected_files_for_repo_mods,
     format_local_path_mismatch_message, log_addon_path_disk_state, log_local_path_availability,
-    pending_update_mod_scope, persist_pending_updates, quick_local_change_diff,
-    quick_local_change_diff_with_prehashed, quick_scan_preflight_for_local_check,
+    pending_update_mod_scope, persist_pending_updates, prune_empty_cleanup_dirs,
+    quick_local_change_diff, quick_local_change_diff_with_prehashed,
+    quick_scan_preflight_for_local_check, refresh_addon_folder_content_hashes_for_mods,
     refresh_content_hashes_for_file_ids, refresh_content_hashes_for_repository,
     refresh_content_hashes_for_tree_files, refresh_patch_plan_metadata_for_pending_updates,
     removed_managed_file_mod_names, summarize_local_path_availability, suspect_local_path_mismatch,
@@ -1275,6 +1276,54 @@ fn should_early_exit_clean_before_queue(
     }
 }
 
+fn build_cleanup_plan_event(unexpected_by_mod: &HashMap<String, Vec<String>>) -> ProgressEvent {
+    let mut addons: Vec<CleanupPlanAddon> = unexpected_by_mod
+        .iter()
+        .filter(|(_, paths)| !paths.is_empty())
+        .map(|(addon_name, paths)| {
+            let mut sorted_files = paths.clone();
+            sorted_files.sort_unstable();
+            CleanupPlanAddon {
+                addon_name: addon_name.clone(),
+                files: sorted_files,
+            }
+        })
+        .collect();
+    addons.sort_by(|a, b| {
+        a.addon_name
+            .to_lowercase()
+            .cmp(&b.addon_name.to_lowercase())
+            .then_with(|| a.addon_name.cmp(&b.addon_name))
+    });
+    let files = addons
+        .iter()
+        .flat_map(|addon| addon.files.iter().cloned())
+        .collect();
+    ProgressEvent::CleanupPlan { files, addons }
+}
+
+fn filter_skipped_cleanup_addons(
+    unexpected_by_mod: &mut HashMap<String, Vec<String>>,
+    skip_cleanup_addons: &HashSet<String>,
+) -> (usize, HashSet<String>) {
+    if skip_cleanup_addons.is_empty() || unexpected_by_mod.is_empty() {
+        return (0, HashSet::new());
+    }
+    let mut skipped_files = 0usize;
+    let mut skipped_mods = HashSet::new();
+    unexpected_by_mod.retain(|addon_name, paths| {
+        let key = addon_name.to_lowercase();
+        if skip_cleanup_addons.contains(&key) {
+            skipped_files += paths.len();
+            skipped_mods.insert(key);
+            false
+        } else {
+            true
+        }
+    });
+    (skipped_files, skipped_mods)
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn prepare_plan_cleanup_and_diff(
     context: &Arc<FoxyContext>,
@@ -1306,9 +1355,7 @@ async fn prepare_plan_cleanup_and_diff(
         );
         send_progress_event(
             progress_tx,
-            ProgressEvent::CleanupPlan {
-                files: unexpected_by_mod.values().flatten().cloned().collect(),
-            },
+            build_cleanup_plan_event(&unexpected_by_mod),
             operation_id,
         );
         let unflagged_cleanup_mods: HashSet<String> = unexpected_by_mod
@@ -1694,6 +1741,7 @@ async fn run_repository_pipeline(
         repository_space_members,
         auto_backup_directory,
         backup_local_drift,
+        skip_cleanup_addons,
         enrolled_link_targets,
         interactive_hash_checks,
         rollback_temp_directory,
@@ -1711,6 +1759,11 @@ async fn run_repository_pipeline(
         persisted_addon_selection,
     } = options;
     let captured_space_dir = crate::core::game::spaces::active_game_space_dir();
+    let skip_cleanup_addons: HashSet<String> = skip_cleanup_addons
+        .into_iter()
+        .map(|name| name.trim().to_lowercase())
+        .filter(|name| !name.is_empty())
+        .collect();
     let builds_download_plan = should_build_download_plan(mode, prepare_download_plan);
     macro_rules! emit_progress {
         ($event:expr) => {
@@ -2777,6 +2830,14 @@ async fn run_repository_pipeline(
                 .unwrap_or(&normalized_repo_url);
             let availability = summarize_local_path_availability(&tree);
             log_local_path_availability(repo_label, &availability);
+            if availability.layout_mismatch_suspected()
+                && !suspect_local_path_mismatch(&availability)
+            {
+                info!(
+                    "Detected layout mismatch in {} addon folder(s) for {}; continuing to diff and per-addon cleanup confirmation",
+                    availability.addons_with_disk_content_unresolved, repo_label
+                );
+            }
             if suspect_local_path_mismatch(&availability) {
                 let message = format_local_path_mismatch_message(repo_label, &availability);
                 error!("{message}");
@@ -3412,42 +3473,6 @@ async fn run_repository_pipeline(
                     emit_progress!(ProgressEvent::Failed(message));
                     return;
                 }
-
-                // Block layout-mismatch redownloads only when enabled addon folders exist; force-redownload bypasses the guard.
-                if !allow_suspect_full_redownload
-                    && missing_summary.missing_addons == 0
-                    && let Ok(tree) = Tree::load_for_mod_names(
-                        context.clone(),
-                        &normalized_repo_url,
-                        &pending_mod_names,
-                    )
-                    .await
-                {
-                    let availability = summarize_local_path_availability(&tree);
-                    if availability.layout_mismatch_suspected() {
-                        let repo_label = tree
-                            .repositories
-                            .first()
-                            .map(|repo| repo.name.as_str())
-                            .filter(|name| !name.trim().is_empty())
-                            .unwrap_or(&normalized_repo_url);
-                        log_local_path_availability(repo_label, &availability);
-                        let message = format_local_path_mismatch_message(repo_label, &availability);
-                        error!("{message}");
-                        summary.push(
-                            StageEntry::new("layout_mismatch_guard", stage.elapsed())
-                                .with("expected_files", availability.expected_files)
-                                .with("existing_files", availability.existing_files)
-                                .with(
-                                    "addons_with_disk_content_unresolved",
-                                    availability.addons_with_disk_content_unresolved,
-                                ),
-                        );
-                        summary.log_table("failed-layout-mismatch");
-                        emit_progress!(ProgressEvent::Failed(message));
-                        return;
-                    }
-                }
             }
 
             summary.push(StageEntry::new("addon_path_check", stage.elapsed()));
@@ -3911,6 +3936,36 @@ async fn run_repository_pipeline(
         }
     };
     unexpected_by_mod = resolved_cleanup.unexpected_by_mod;
+    let (skipped_cleanup_files, skipped_cleanup_mods) =
+        filter_skipped_cleanup_addons(&mut unexpected_by_mod, &skip_cleanup_addons);
+    if skipped_cleanup_files > 0 {
+        info!(
+            "Skipping cleanup of {} unexpected local file(s) across {} addon(s) per user choice for repo={}",
+            skipped_cleanup_files,
+            skipped_cleanup_mods.len(),
+            normalized_repo_url
+        );
+    }
+    if download_file_ids.is_empty() && unexpected_by_mod.is_empty() {
+        if !skipped_cleanup_mods.is_empty() {
+            let _ = refresh_addon_folder_content_hashes_for_mods(
+                context.clone(),
+                &normalized_repo_url,
+                &skipped_cleanup_mods,
+            )
+            .await;
+        }
+        persist_pending_updates(context.clone(), &normalized_repo_url, &[]).await;
+        if let Err(err) = truncate_all_download_tables(context.clone()).await {
+            warn!(
+                "Failed to clear download queue after user skipped cleanup: {}",
+                err
+            );
+        }
+        summary.log_table("early-exit-cleanup-skipped");
+        emit_progress!(ProgressEvent::Finished);
+        return;
+    }
     let unexpected_total: usize = unexpected_by_mod.values().map(Vec::len).sum();
     if unexpected_total > 0 {
         info!(
@@ -3919,9 +3974,7 @@ async fn run_repository_pipeline(
             unexpected_by_mod.len(),
             normalized_repo_url
         );
-        emit_progress!(ProgressEvent::CleanupPlan {
-            files: unexpected_by_mod.values().flatten().cloned().collect()
-        });
+        emit_progress!(build_cleanup_plan_event(&unexpected_by_mod));
     }
     let shared_version_advisory = !resolved_cleanup.conflicts.advisory.is_empty();
     if shared_version_advisory {
@@ -4992,6 +5045,40 @@ async fn run_repository_pipeline(
                     "Committed update rollback session for repo={} touched_files={}",
                     normalized_repo_url, touched_files
                 );
+                if !unexpected_by_mod.is_empty() {
+                    let cleanup_mod_keys: HashSet<String> = unexpected_by_mod
+                        .keys()
+                        .map(|name| name.to_lowercase())
+                        .collect();
+                    if let Ok(cleanup_tree) = Tree::load_for_mod_names(
+                        context.clone(),
+                        &normalized_repo_url,
+                        &cleanup_mod_keys,
+                    )
+                    .await
+                    {
+                        let addon_roots: HashMap<String, String> = cleanup_tree
+                            .mods
+                            .iter()
+                            .map(|m| (m.name.to_lowercase(), m.local_path.clone()))
+                            .collect();
+                        let pruned_mods =
+                            prune_empty_cleanup_dirs(&addon_roots, &unexpected_by_mod).await;
+                        if !pruned_mods.is_empty() {
+                            info!(
+                                "Pruned empty cleanup subdirectories in {} addon(s) for repo={}",
+                                pruned_mods.len(),
+                                normalized_repo_url
+                            );
+                            let _ = refresh_addon_folder_content_hashes_for_mods(
+                                context.clone(),
+                                &normalized_repo_url,
+                                &pruned_mods,
+                            )
+                            .await;
+                        }
+                    }
+                }
             }
             Err(err) => warn!(
                 "Could not clean up the update recovery record for repo={}; the next start settles it: {}",
@@ -6461,9 +6548,11 @@ mod tests {
                 &unexpected
             ));
             let events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
-            assert!(events.iter().any(
-                |event| matches!(event, ProgressEvent::CleanupPlan { files } if files.len() == 1)
-            ));
+            assert!(events.iter().any(|event| matches!(
+                event,
+                ProgressEvent::CleanupPlan { files, addons }
+                    if files.len() == 1 && addons.len() == 1 && addons[0].addon_name == "@mod_01"
+            )));
             assert!(
                 events
                     .iter()
@@ -6589,5 +6678,65 @@ mod tests {
             .unwrap();
         assert_eq!(linked.get_string("local_checksum").unwrap(), "KEPT");
         assert_eq!(linked.get_string("local_content_hash").unwrap(), "HASH");
+    }
+
+    #[test]
+    fn build_cleanup_plan_event_groups_and_sorts_by_addon() {
+        let mut unexpected = HashMap::new();
+        unexpected.insert(
+            "@mod_b".to_string(),
+            vec![
+                "R:/Mods/MainRepo/@mod_b/z.bin".to_string(),
+                "R:/Mods/MainRepo/@mod_b/a.bin".to_string(),
+            ],
+        );
+        unexpected.insert(
+            "@mod_a".to_string(),
+            vec!["R:/Mods/MainRepo/@mod_a/nested_item/asset.paa".to_string()],
+        );
+        unexpected.insert("@mod_empty".to_string(), Vec::new());
+
+        match build_cleanup_plan_event(&unexpected) {
+            ProgressEvent::CleanupPlan { files, addons } => {
+                assert_eq!(addons.len(), 2);
+                assert_eq!(addons[0].addon_name, "@mod_a");
+                assert_eq!(addons[0].files.len(), 1);
+                assert_eq!(addons[1].addon_name, "@mod_b");
+                assert_eq!(
+                    addons[1].files,
+                    vec![
+                        "R:/Mods/MainRepo/@mod_b/a.bin".to_string(),
+                        "R:/Mods/MainRepo/@mod_b/z.bin".to_string(),
+                    ]
+                );
+                assert_eq!(files.len(), 3);
+                assert_eq!(files[0], "R:/Mods/MainRepo/@mod_a/nested_item/asset.paa");
+            }
+            other => panic!("expected CleanupPlan, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn filter_skipped_cleanup_addons_omits_declined_addons_case_insensitively() {
+        let mut unexpected = HashMap::new();
+        unexpected.insert(
+            "@Mod_Keep".to_string(),
+            vec![
+                "R:/Mods/MainRepo/@Mod_Keep/extra1.bin".to_string(),
+                "R:/Mods/MainRepo/@Mod_Keep/extra2.bin".to_string(),
+            ],
+        );
+        unexpected.insert(
+            "@Mod_Clean".to_string(),
+            vec!["R:/Mods/MainRepo/@Mod_Clean/nested_item/old.paa".to_string()],
+        );
+        let skip = HashSet::from(["@mod_keep".to_string()]);
+
+        let (skipped_files, skipped_mods) = filter_skipped_cleanup_addons(&mut unexpected, &skip);
+
+        assert_eq!(skipped_files, 2);
+        assert_eq!(skipped_mods, HashSet::from(["@mod_keep".to_string()]));
+        assert!(!unexpected.contains_key("@Mod_Keep"));
+        assert_eq!(unexpected.get("@Mod_Clean").map(Vec::len), Some(1));
     }
 }

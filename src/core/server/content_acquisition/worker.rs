@@ -363,6 +363,7 @@ fn spawn_stage(
         repository_space_members: Vec::new(),
         auto_backup_directory: None,
         backup_local_drift: false,
+        skip_cleanup_addons: std::collections::HashSet::new(),
         enrolled_link_targets: Vec::new(),
         interactive_hash_checks: false,
         rollback_temp_directory: Some(workspace.display().to_string()),

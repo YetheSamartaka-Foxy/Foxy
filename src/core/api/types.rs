@@ -57,6 +57,12 @@ pub struct FsChangeEvent {
     pub repo_urls: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CleanupPlanAddon {
+    pub addon_name: String,
+    pub files: Vec<String>,
+}
+
 #[derive(Clone, Debug)]
 pub enum ProgressEvent {
     UpdatePhase(crate::core::utils::update_estimate::UpdatePhase),
@@ -72,6 +78,7 @@ pub enum ProgressEvent {
     },
     CleanupPlan {
         files: Vec<String>,
+        addons: Vec<CleanupPlanAddon>,
     },
     EmptyPublication {
         repository_empty: bool,
@@ -179,6 +186,7 @@ pub struct RepositorySyncOptions {
     pub repository_space_members: Vec<(String, String)>,
     pub auto_backup_directory: Option<String>,
     pub backup_local_drift: bool,
+    pub skip_cleanup_addons: HashSet<String>,
     pub enrolled_link_targets: Vec<LinkedTargetPreview>,
     pub interactive_hash_checks: bool,
     pub rollback_temp_directory: Option<String>,

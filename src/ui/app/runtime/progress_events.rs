@@ -686,8 +686,28 @@ impl Foxy {
                         .is_some_and(|repo| self.repo_auto_backup_on_update(repo));
                     self.needs_repaint = true;
                 }
-                ProgressEvent::CleanupPlan { files } => {
+                ProgressEvent::CleanupPlan { files, addons } => {
                     self.cleanup_plan_files.clone_from(files);
+                    self.cleanup_plan_addons.clone_from(addons);
+                    self.cleanup_plan_repo = self
+                        .syncing_repository
+                        .and_then(|idx| self.repository_view_state.repositories.get(idx))
+                        .map(|repo| {
+                            (
+                                Self::normalize_repo_url(&repo.address),
+                                Self::repo_instance_path_key(&repo.path),
+                            )
+                        });
+                    if self.current_sync_mode == Some(SyncMode::Download) {
+                        let active_keys: std::collections::HashSet<String> = addons
+                            .iter()
+                            .map(|addon| addon.addon_name.to_lowercase())
+                            .collect();
+                        self.skipped_cleanup_addons
+                            .retain(|key| active_keys.contains(key));
+                    } else {
+                        self.skipped_cleanup_addons.clear();
+                    }
                     self.needs_repaint = true;
                 }
                 ProgressEvent::EmptyPublication {
@@ -902,6 +922,9 @@ impl Foxy {
                         }
                         if finished_successfully && last_mode == Some(SyncMode::Download) {
                             self.interrupted_update_instances.remove(&instance);
+                            self.cleanup_plan_repo = None;
+                            self.cleanup_plan_addons.clear();
+                            self.skipped_cleanup_addons.clear();
                         }
                     }
                     if matches!(&evt, ProgressEvent::Failed(message) if message.contains("revert") || message.contains("rollback"))

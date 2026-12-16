@@ -352,8 +352,19 @@ impl Foxy {
             ProgressEvent::LocalDrift { addons } => {
                 addons.iter().map(Self::heap_bytes_of_string).sum()
             }
-            ProgressEvent::CleanupPlan { files } => {
-                files.iter().map(Self::heap_bytes_of_string).sum()
+            ProgressEvent::CleanupPlan { files, addons } => {
+                files.iter().map(Self::heap_bytes_of_string).sum::<usize>()
+                    + addons
+                        .iter()
+                        .map(|addon| {
+                            Self::heap_bytes_of_string(&addon.addon_name)
+                                + addon
+                                    .files
+                                    .iter()
+                                    .map(Self::heap_bytes_of_string)
+                                    .sum::<usize>()
+                        })
+                        .sum::<usize>()
             }
             ProgressEvent::EmptyPublication { addons, .. } => {
                 addons.iter().map(Self::heap_bytes_of_string).sum()

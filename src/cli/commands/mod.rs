@@ -574,6 +574,7 @@ fn run_repository_sync(
         persisted_addon_selection: Some(selected_mod_states.clone()),
         prepare_download_plan: false,
         backup_local_drift: false,
+        skip_cleanup_addons: std::collections::HashSet::new(),
         enrolled_link_targets: enrolled_link_targets.clone(),
         interactive_hash_checks: false,
         discard_prepared_queue: false,
@@ -646,7 +647,7 @@ fn run_repository_sync(
                     );
                 }
                 ProgressEvent::LocalDrift { addons } => local_drift_addons = addons.clone(),
-                ProgressEvent::CleanupPlan { files } => cleanup_plan_files = files.clone(),
+                ProgressEvent::CleanupPlan { files, .. } => cleanup_plan_files = files.clone(),
                 ProgressEvent::EmptyPublication {
                     repository_empty,
                     addons,

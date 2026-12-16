@@ -719,6 +719,110 @@ async fn refresh_content_hashes_for_tree_started(
     true
 }
 
+/// Recompute and persist folder content hashes for specific addons (and their repository rollup),
+/// e.g. after empty cleanup subdirectories are pruned post-commit or when user-kept extras settle.
+pub(crate) async fn refresh_addon_folder_content_hashes_for_mods(
+    context: Arc<FoxyContext>,
+    repo_url: &str,
+    addon_names_lower: &HashSet<String>,
+) -> bool {
+    if addon_names_lower.is_empty() {
+        return true;
+    }
+    let tree = match Tree::load(context.clone(), repo_url).await {
+        Ok(tree) => tree,
+        Err(err) => {
+            warn!(
+                "Failed to load tree to refresh addon folder content hashes for {}: {}",
+                repo_url, err
+            );
+            return false;
+        }
+    };
+    let db = context.db();
+    let mut addon_content_hash_by_idx: HashMap<usize, String> = HashMap::new();
+    let mut mod_updates: Vec<FoxyMod> = Vec::new();
+    for addon_node in &tree.mod_nodes {
+        let Some(addon) = tree.mods.get(addon_node.mod_idx) else {
+            continue;
+        };
+        if !addon.enabled || !addon_names_lower.contains(&addon.name.to_lowercase()) {
+            continue;
+        }
+        let addon_path = addon.local_path.trim().to_string();
+        if addon_path.is_empty() {
+            continue;
+        }
+        let path_for_hash = addon_path.clone();
+        let hash = tokio::task::spawn_blocking(move || {
+            calculate_fast_addon_folder_content_hash(&path_for_hash)
+        })
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default();
+
+        let masks_missing_file = addon_node.files.iter().any(|&file_idx| {
+            tree.files.get(file_idx).is_none_or(|f| {
+                let present = !f.local_content_hash.is_empty() || local_file_present(&f.local_path);
+                baseline_would_mask_missing_file(present, &f.local_checksum, &f.remote_checksum)
+            })
+        });
+        let hash = if masks_missing_file {
+            String::new()
+        } else {
+            hash
+        };
+        addon_content_hash_by_idx.insert(addon_node.mod_idx, hash.clone());
+        if hash != addon.local_content_hash {
+            let mut updated = addon.clone();
+            updated.local_content_hash = hash;
+            mod_updates.push(updated);
+        }
+    }
+
+    if !mod_updates.is_empty() && !persist_mod_content_hashes(&db, repo_url, &mod_updates).await {
+        return false;
+    }
+
+    let mut repo_updates: Vec<FoxyRepository> = Vec::new();
+    for repo_node in &tree.repo_nodes {
+        let Some(repo) = tree.repositories.get(repo_node.repo_idx) else {
+            continue;
+        };
+        let mut ordered_hashes: Vec<(i64, String)> = Vec::new();
+        let mut all_addons_hashed = true;
+        for addon_idx in &repo_node.mods {
+            let Some(addon) = tree.mods.get(*addon_idx) else {
+                continue;
+            };
+            if !addon.enabled {
+                continue;
+            }
+            let addon_hash = addon_content_hash_by_idx
+                .get(addon_idx)
+                .cloned()
+                .unwrap_or_else(|| addon.local_content_hash.clone());
+            if addon_hash.is_empty() {
+                all_addons_hashed = false;
+                break;
+            }
+            ordered_hashes.push((addon.data_order, addon_hash));
+        }
+        let repo_content_hash = if all_addons_hashed {
+            calculate_compound_content_hash(&ordered_hashes)
+        } else {
+            String::new()
+        };
+        if repo_content_hash != repo.local_content_hash {
+            let mut updated = repo.clone();
+            updated.local_content_hash = repo_content_hash;
+            repo_updates.push(updated);
+        }
+    }
+    repo_updates.is_empty() || persist_repo_content_hashes(&db, repo_url, &repo_updates).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

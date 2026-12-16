@@ -168,15 +168,12 @@ impl Foxy {
                 });
                 ui.separator();
 
-                if !self.cleanup_plan_files.is_empty() && !download_finished_for_selected {
-                    ui.collapsing(self.t("Extra files scheduled for removal"), |ui| {
-                        ui.label(self.t("These files will be removed when this update starts."));
-                        for file in &self.cleanup_plan_files {
-                            ui.label(file);
-                        }
-                    });
-                    ui.separator();
-                }
+                self.render_cleanup_plan_panel(
+                    ui,
+                    selected,
+                    downloading,
+                    download_finished_for_selected,
+                );
 
                 if downloading {
                     self.update_download_estimate(total_bytes);
@@ -973,6 +970,178 @@ impl Foxy {
             self.arm_benchmark(crate::core::benchmarks::BenchmarkKind::Update, Vec::new());
             self.start_core_sync(idx, SyncMode::Download);
         }
+    }
+
+    fn render_cleanup_plan_panel(
+        &mut self,
+        ui: &mut Ui,
+        selected: Option<usize>,
+        downloading: bool,
+        download_finished_for_selected: bool,
+    ) {
+        if download_finished_for_selected {
+            return;
+        }
+        let cleanup_matches_selected = selected
+            .and_then(|idx| self.repository_view_state.repositories.get(idx))
+            .is_some_and(|repo| {
+                self.cleanup_plan_repo.as_ref().is_some_and(|(url, path)| {
+                    url == &Self::normalize_repo_url(&repo.address)
+                        && path == &Self::repo_instance_path_key(&repo.path)
+                })
+            });
+        if !cleanup_matches_selected || self.cleanup_plan_addons.is_empty() {
+            return;
+        }
+
+        if downloading {
+            let active_files: Vec<String> = self
+                .cleanup_plan_addons
+                .iter()
+                .filter(|addon| {
+                    !self
+                        .skipped_cleanup_addons
+                        .contains(&addon.addon_name.to_lowercase())
+                })
+                .flat_map(|addon| {
+                    addon.files.iter().map(|file| {
+                        format!(
+                            "{}/{}",
+                            addon.addon_name,
+                            cleanup_display_relative_path(&addon.addon_name, file)
+                        )
+                    })
+                })
+                .collect();
+            if active_files.is_empty() {
+                return;
+            }
+            ui.collapsing(self.t("Extra files scheduled for removal"), |ui| {
+                ui.label(self.t("These files will be removed when this update starts."));
+                for file in &active_files {
+                    ui.label(file);
+                }
+            });
+            ui.separator();
+            return;
+        }
+
+        let addons = self.cleanup_plan_addons.clone();
+        let total_files: usize = addons.iter().map(|addon| addon.files.len()).sum();
+        let title_size = self.settings_view_state.font_sizes.update_view.total_size as f32;
+        let detail_size = (title_size - 2.0).max(13.0);
+
+        Frame::NONE
+            .fill(self.color_widget_bg())
+            .stroke(egui::Stroke::new(1.0, self.color_warn()))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::same(10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new(format!(
+                        "\u{26A0} {}",
+                        self.t("Unexpected files scheduled for cleanup")
+                    ))
+                    .color(self.color_warn())
+                    .size(title_size)
+                    .strong(),
+                );
+                ui.label(
+                    RichText::new(self.t(
+                        "Unexpected files do not belong in managed addons. Uncheck an addon to keep its extra files.",
+                    ))
+                    .color(self.color_text_normal())
+                    .size(detail_size),
+                );
+                ui.add_space(4.0);
+
+                ScrollArea::vertical()
+                    .id_salt("update-cleanup-plan-addons")
+                    .max_height(150.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for addon in &addons {
+                            let addon_key = addon.addon_name.to_lowercase();
+                            let mut include_cleanup =
+                                !self.skipped_cleanup_addons.contains(&addon_key);
+                            let checkbox_label = self.i18n.tr_plural_fmt(
+                                "{addon} ({count} unexpected files)",
+                                addon.files.len() as u64,
+                                &[("addon", addon.addon_name.clone())],
+                            );
+                            if ui.checkbox(&mut include_cleanup, checkbox_label).changed() {
+                                if include_cleanup {
+                                    self.skipped_cleanup_addons.remove(&addon_key);
+                                } else {
+                                    self.skipped_cleanup_addons.insert(addon_key);
+                                }
+                            }
+                            ui.indent(("cleanup-addon-indent", &addon.addon_name), |ui| {
+                                egui::CollapsingHeader::new(self.t("Show files"))
+                                    .id_salt(("cleanup-addon-files", &addon.addon_name))
+                                    .show(ui, |ui| {
+                                        for file in &addon.files {
+                                            ui.label(
+                                                RichText::new(cleanup_display_relative_path(
+                                                    &addon.addon_name,
+                                                    file,
+                                                ))
+                                                .color(self.color_text_dim())
+                                                .size(detail_size),
+                                            );
+                                        }
+                                    });
+                            });
+                        }
+                    });
+
+                let selected_addons = addons
+                    .iter()
+                    .filter(|addon| {
+                        !self
+                            .skipped_cleanup_addons
+                            .contains(&addon.addon_name.to_lowercase())
+                    })
+                    .count();
+                let selected_files: usize = addons
+                    .iter()
+                    .filter(|addon| {
+                        !self
+                            .skipped_cleanup_addons
+                            .contains(&addon.addon_name.to_lowercase())
+                    })
+                    .map(|addon| addon.files.len())
+                    .sum();
+                let summary_text = if selected_files == 0 {
+                    self.t("Cleanup skipped for all listed addons - extra files will be kept.")
+                } else if selected_files < total_files {
+                    self.t_fmt(
+                        "Scheduled for removal when update starts: {selected} of {total} files ({addons} addons).",
+                        &[
+                            ("selected", selected_files.to_string()),
+                            ("total", total_files.to_string()),
+                            ("addons", selected_addons.to_string()),
+                        ],
+                    )
+                } else {
+                    self.t_fmt(
+                        "Scheduled for removal when update starts: {total} files across {addons} addons.",
+                        &[
+                            ("total", total_files.to_string()),
+                            ("addons", selected_addons.to_string()),
+                        ],
+                    )
+                };
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(summary_text)
+                        .color(self.color_text_dim())
+                        .size(detail_size),
+                );
+            });
+        ui.add_space(6.0);
+        ui.separator();
     }
 
     fn render_disk_space_shortfall_warning(&self, ui: &mut Ui, shortfall: &DiskSpaceShortfall) {
@@ -1847,6 +2016,24 @@ fn repository_update_cancel_stage(
         .unwrap_or(false)
 }
 
+fn cleanup_display_relative_path(addon_name: &str, full_path: &str) -> String {
+    let normalized = full_path.replace('\\', "/");
+    let addon_lower = addon_name.to_lowercase();
+    let segments: Vec<&str> = normalized.split('/').collect();
+    if let Some(idx) = segments
+        .iter()
+        .rposition(|segment| segment.to_lowercase() == addon_lower)
+        && idx + 1 < segments.len()
+    {
+        return segments[idx + 1..].join("/");
+    }
+    std::path::Path::new(&normalized)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or(normalized)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2053,5 +2240,20 @@ mod tests {
         let inset = update_view_inset_rect(rect, 100.0);
 
         assert!(inset.width() >= 0.0);
+    }
+
+    #[test]
+    fn cleanup_display_relative_path_strips_addon_prefix_case_insensitively() {
+        assert_eq!(
+            cleanup_display_relative_path(
+                "@mod_01",
+                r"R:\Mods\RepoAlpha\@MOD_01\nested_item\asset.paa"
+            ),
+            "nested_item/asset.paa"
+        );
+        assert_eq!(
+            cleanup_display_relative_path("@mod_01", "R:/Mods/Other/orphan.bin"),
+            "orphan.bin"
+        );
     }
 }
