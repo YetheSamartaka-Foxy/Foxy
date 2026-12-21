@@ -3382,12 +3382,17 @@ impl Foxy {
                 let name_match = mission.display_name.to_ascii_lowercase().contains(needle);
                 let folder_match = mission.folder_name.to_ascii_lowercase().contains(needle);
                 let world_match = mission.world_name.to_ascii_lowercase().contains(needle);
-                if !name_match && !folder_match && !world_match {
+                let title_match = mission
+                    .shared_title
+                    .as_ref()
+                    .is_some_and(|title| title.to_ascii_lowercase().contains(needle));
+                if !name_match && !folder_match && !world_match && !title_match {
                     continue;
                 }
             }
             rows.push(json!({
                 "display_name": mission.display_name,
+                "shared_title": mission.shared_title,
                 "folder_name": mission.folder_name,
                 "world_name": mission.world_name,
                 "root_folder_name": mission.root_folder_name,
@@ -4317,17 +4322,17 @@ impl Foxy {
             changed.insert("server".to_string(), json!(index));
         }
         if let Some(index) = mission {
-            let mission_count = self
+            let missions = self
                 .cached_missions
                 .as_ref()
-                .map(|cached| cached.missions.len())
-                .unwrap_or(0);
-            if index >= mission_count {
+                .map_or(&[][..], |cached| cached.missions.as_slice());
+            let Some(mission) = missions.get(index) else {
                 return Err(format!(
-                    "Mission index {index} is out of range (cached list has {mission_count})"
+                    "Mission index {index} is out of range (cached list has {})",
+                    missions.len()
                 ));
-            }
-            self.repository_selection = Some(RepositorySelection::Mission(index));
+            };
+            self.repository_selection = Some(RepositorySelection::Mission(mission.path.clone()));
             changed.insert("mission".to_string(), json!(index));
         }
         if let Some(space_id) = space {

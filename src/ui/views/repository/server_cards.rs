@@ -405,12 +405,13 @@ impl Foxy {
                             }
                         }
 
-                        Some(RepositorySelection::Mission(idx)) => {
+                        Some(RepositorySelection::Mission(path)) => {
                             let profile_name = self
                                 .resolve_arma3_profile_for_repo(selected_idx)
                                 .unwrap_or_default();
                             let missions = self.missions_for_render(&profile_name);
-                            let valid = *idx < missions.len();
+                            let mission = missions.iter().find(|mission| mission.path == *path);
+                            let valid = mission.is_some();
 
                             let btn_fg = if valid {
                                 self.color_text_normal()
@@ -431,12 +432,13 @@ impl Foxy {
                                     editor_button.fill(self.color_widget_bg()).min_size(bs),
                                 )
                             };
-                            if editor_btn.clicked() && valid {
-                                let mission = missions[*idx].clone();
+                            if let Some(mission) = mission
+                                && editor_btn.clicked()
+                            {
                                 self.request_editor_mission_launch(
                                     ui.ctx(),
                                     &effective,
-                                    &mission,
+                                    mission,
                                     selected_idx,
                                     repo_name,
                                 );

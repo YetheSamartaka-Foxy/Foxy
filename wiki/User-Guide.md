@@ -686,6 +686,7 @@ Refreshing all Workshop pins stages every requested snapshot before changing the
 For Arma 3, editor missions are shown inside the repository view, close to the addons, profiles, and servers they depend on.
 
 - Open, duplicate, or delete detected singleplayer and multiplayer mission folders, or launch Eden Editor for them. Mission subfolders are scanned recursively.
+- Missions are listed by the title set in the mission. When several missions share a title, for example because they come from one template, or a mission has no title, the folder name is shown instead, with the shared title next to it.
 - Right-click a mission and choose **Copy path** to copy its full folder path to the clipboard.
 - Use the terrain filter next to **Show folders** to narrow the list to one map.
 - Use the mission context menu to remove addon dependencies from `mission.sqm`.

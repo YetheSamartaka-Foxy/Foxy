@@ -3,6 +3,7 @@ use crate::core::api::ModDiffSummary;
 use crate::core::arma3_missions::EditorMission;
 use crate::ui::i18n::tr;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 #[derive(Debug, PartialEq, Eq, Clone, Serialize, Deserialize, Default)]
@@ -527,7 +528,8 @@ pub struct ActiveUpdateSession {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepositorySelection {
     Server(usize),
-    Mission(usize),
+    /// The mission folder, because a rescan can reorder the list.
+    Mission(PathBuf),
 }
 
 #[derive(Debug, Clone)]

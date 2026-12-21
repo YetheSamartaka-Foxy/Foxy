@@ -1,15 +1,22 @@
-use log::{debug, info, warn};
-use std::collections::HashSet;
+mod metadata_cache;
+mod scan;
+
+pub use scan::scan_profile_missions;
+
+use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::{self, BufRead, BufReader};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::sync::OnceLock;
 use std::time::SystemTime;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditorMission {
+    /// The mission title, or the folder name when the title is missing or shared.
     pub display_name: String,
+
+    /// A title that other missions in the profile carry too.
+    pub shared_title: Option<String>,
 
     pub world_name: String,
 
@@ -32,46 +39,6 @@ pub struct EditorMission {
     pub max_players: Option<u32>,
 
     pub last_modified: SystemTime,
-}
-
-pub fn scan_profile_missions(profile_path: &Path) -> Vec<EditorMission> {
-    let mut missions = Vec::new();
-
-    let sp_dir = profile_path.join("missions");
-    if sp_dir.is_dir() {
-        scan_mission_directory(&sp_dir, &sp_dir, "missions", false, &mut missions);
-    }
-
-    let mp_dir = profile_path.join("mpmissions");
-    if mp_dir.is_dir() {
-        scan_mission_directory(&mp_dir, &mp_dir, "mpmissions", true, &mut missions);
-    }
-
-    missions.sort_by_key(|mission| std::cmp::Reverse(mission.last_modified));
-
-    // Cache the last (profile, count) summary to suppress repeated scan logs without hiding count changes.
-    static LOGGED_SCANS: OnceLock<Mutex<HashSet<(PathBuf, usize)>>> = OnceLock::new();
-    let key = (profile_path.to_path_buf(), missions.len());
-    let should_log = LOGGED_SCANS
-        .get_or_init(|| Mutex::new(HashSet::new()))
-        .lock()
-        .map(|mut seen| seen.insert(key))
-        .unwrap_or(true);
-
-    if should_log {
-        info!(
-            "Scanned {} editor mission(s) from {}",
-            missions.len(),
-            profile_path.display()
-        );
-    } else {
-        debug!(
-            "Scanned {} editor mission(s) from {} (suppressed duplicate)",
-            missions.len(),
-            profile_path.display()
-        );
-    }
-    missions
 }
 
 pub fn remove_mission_addon_dependencies(sqm_path: &Path) -> Result<bool, String> {
@@ -310,113 +277,73 @@ fn preferred_line_ending(content: &str) -> &'static str {
     }
 }
 
-fn scan_mission_directory(
-    dir: &Path,
-    root_dir: &Path,
-    root_folder_name: &str,
-    is_multiplayer: bool,
-    out: &mut Vec<EditorMission>,
-) {
-    let entries = match fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(e) => {
-            warn!("Failed to read mission directory {}: {}", dir.display(), e);
-            return;
-        }
-    };
-
-    for entry in entries.flatten() {
-        let entry_path = entry.path();
-        if !entry_path.is_dir() {
-            continue;
-        }
-
-        let folder_name = entry.file_name().to_string_lossy().to_string();
-
-        let sqm_path = entry_path.join("mission.sqm");
-        if !sqm_path.is_file() {
-            scan_mission_directory(&entry_path, root_dir, root_folder_name, is_multiplayer, out);
-            continue;
-        }
-
-        let world_name = match folder_name.rsplit_once('.') {
-            Some((_, world)) if !world.is_empty() => world.to_string(),
-            _ => {
-                debug!(
-                    "Skipping {} - cannot determine world from folder name",
-                    folder_name
-                );
-                continue;
-            }
-        };
-
-        let last_modified = fs::metadata(&sqm_path)
-            .and_then(|m| m.modified())
-            .unwrap_or(SystemTime::UNIX_EPOCH);
-
-        let metadata = parse_mission_sqm_metadata(&sqm_path);
-
-        let desc_ext_name = parse_description_ext_name(&entry_path.join("description.ext"));
-
-        let display_name = desc_ext_name
-            .or(metadata.briefing_name.clone())
-            .unwrap_or_else(|| {
-                folder_name
-                    .rsplit_once('.')
-                    .map(|(prefix, _)| prefix.to_string())
-                    .unwrap_or_else(|| folder_name.clone())
-            });
-
-        out.push(EditorMission {
-            display_name,
-            world_name,
-            folder_name,
-            root_folder_name: root_folder_name.to_string(),
-            relative_parent: entry_path
-                .parent()
-                .and_then(|parent| parent.strip_prefix(root_dir).ok())
-                .unwrap_or(Path::new(""))
-                .to_path_buf(),
-            path: entry_path,
-            sqm_path,
-            is_multiplayer,
-            author: metadata.author,
-            game_type: metadata.game_type,
-            max_players: metadata.max_players,
-            last_modified,
-        });
-    }
-}
-
-#[derive(Debug, Default)]
-struct MissionSqmMetadata {
-    briefing_name: Option<String>,
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct MissionMetadata {
+    title: Option<String>,
     author: Option<String>,
     game_type: Option<String>,
     max_players: Option<u32>,
 }
 
-fn parse_mission_sqm_metadata(sqm_path: &Path) -> MissionSqmMetadata {
-    let mut meta = MissionSqmMetadata::default();
+struct MissionMetadataRead {
+    metadata: MissionMetadata,
+    /// False after a failure that may clear up on its own, such as a locked file.
+    complete: bool,
+}
 
-    let content = match fs::read_to_string(sqm_path) {
-        Ok(c) => c,
-        Err(_) => return meta,
-    };
+fn read_mission_metadata(sqm_path: &Path, description_ext: Option<&Path>) -> MissionMetadataRead {
+    let mut complete = true;
+    let mut metadata = fs::File::open(sqm_path)
+        .and_then(|file| parse_mission_sqm_metadata(BufReader::new(file)))
+        .unwrap_or_else(|_| {
+            complete = false;
+            MissionMetadata::default()
+        });
 
-    let content = if content.len() > 8192 {
-        &content[..8192]
-    } else {
-        &content
-    };
+    let description = description_ext.map(fs::read_to_string).transpose();
+    if let Err(err) = &description {
+        complete &= err.kind() == io::ErrorKind::InvalidData;
+    }
+    if let Ok(Some(content)) = description
+        && let Some(title) = parse_description_ext_name(&content)
+    {
+        metadata.title = Some(title);
+    }
+    MissionMetadataRead { metadata, complete }
+}
 
-    for line in content.lines() {
-        let trimmed = line.trim();
+/// The title follows an addon list that can reach hundreds of KB, so the read ends where the mission's objects begin.
+fn parse_mission_sqm_metadata(mut reader: impl BufRead) -> io::Result<MissionMetadata> {
+    const BINARIZED_MAGIC: &[u8] = b"\0raP";
 
-        if meta.briefing_name.is_none()
-            && let Some(val) = extract_quoted_value(trimmed, "briefingName")
-        {
-            meta.briefing_name = Some(val);
+    let mut meta = MissionMetadata::default();
+    let mut in_addon_list = false;
+    let mut in_mission = false;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if reader.read_until(b'\n', &mut line)? == 0 || line.starts_with(BINARIZED_MAGIC) {
+            break;
+        }
+        let Ok(text) = std::str::from_utf8(&line) else {
+            continue;
+        };
+        if let Some(top_level_class) = class_name(text) {
+            in_addon_list = top_level_class == "AddonsMetaData";
+            in_mission = top_level_class == "Mission";
+        }
+        if in_addon_list {
+            continue;
+        }
+
+        let trimmed = text.trim();
+        if in_mission && matches!(class_name(trimmed), Some("Entities" | "Groups")) {
+            break;
+        }
+
+        if meta.title.is_none() {
+            meta.title = extract_quoted_value(trimmed, "briefingName")
+                .filter(|title| is_readable_title(title));
         }
 
         if meta.author.is_none()
@@ -434,64 +361,68 @@ fn parse_mission_sqm_metadata(sqm_path: &Path) -> MissionSqmMetadata {
         }
     }
 
-    meta
+    Ok(meta)
+}
+
+fn class_name(line: &str) -> Option<&str> {
+    line.strip_prefix("class ")?
+        .trim_start()
+        .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
+        .next()
+}
+
+/// A stringtable key such as `$STR_title` or `@STR_title` only means something inside the game.
+fn is_readable_title(title: &str) -> bool {
+    !title.trim().is_empty()
+        && !title.get(..4).is_some_and(|start| {
+            ["$STR", "@STR"]
+                .iter()
+                .any(|key| start.eq_ignore_ascii_case(key))
+        })
+}
+
+fn value_after<'a>(line: &'a str, key: &str, separator: &str) -> Option<&'a str> {
+    line.match_indices(key)
+        .find_map(|(start, _)| line[start + key.len()..].strip_prefix(separator))
 }
 
 fn extract_quoted_value(line: &str, key: &str) -> Option<String> {
-    let pattern = format!("{}=\"", key);
-    if let Some(start) = line.find(&pattern) {
-        let rest = &line[start + pattern.len()..];
-        if let Some(end) = rest.find('"') {
-            let value = &rest[..end];
-            if !value.is_empty() {
-                return Some(value.to_string());
-            }
+    read_quoted(value_after(line, key, "=\"")?)
+}
+
+/// Reads up to the closing quote; a doubled quote stands for a literal one.
+fn read_quoted(rest: &str) -> Option<String> {
+    let mut value = String::new();
+    let mut chars = rest.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '"' && chars.next_if_eq(&'"').is_none() {
+            return (!value.is_empty()).then_some(value);
         }
+        value.push(ch);
     }
     None
 }
 
 fn extract_numeric_value(line: &str, key: &str) -> Option<u32> {
-    let pattern = format!("{}=", key);
-    if let Some(start) = line.find(&pattern) {
-        let rest = &line[start + pattern.len()..];
-        let num_str: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-        return num_str.parse().ok();
-    }
-    None
+    let rest = value_after(line, key, "=")?;
+    let digits = rest
+        .find(|ch: char| !ch.is_ascii_digit())
+        .unwrap_or(rest.len());
+    rest[..digits].parse().ok()
 }
 
-fn parse_description_ext_name(path: &Path) -> Option<String> {
-    let content = fs::read_to_string(path).ok()?;
-
-    for key in &["onLoadName", "briefingName"] {
-        if let Some(val) = extract_quoted_value_ext(&content, key) {
-            return Some(val);
-        }
-    }
-
-    None
+fn parse_description_ext_name(content: &str) -> Option<String> {
+    ["onLoadName", "briefingName"]
+        .iter()
+        .find_map(|key| extract_quoted_value_ext(content, key))
 }
 
 fn extract_quoted_value_ext(content: &str, key: &str) -> Option<String> {
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix(key) {
-            let rest = rest.trim_start();
-            if let Some(rest) = rest.strip_prefix('=') {
-                let rest = rest.trim_start();
-                if let Some(rest) = rest.strip_prefix('"')
-                    && let Some(end) = rest.find('"')
-                {
-                    let value = &rest[..end];
-                    if !value.is_empty() {
-                        return Some(value.to_string());
-                    }
-                }
-            }
-        }
-    }
-    None
+    content.lines().find_map(|line| {
+        let rest = line.trim().strip_prefix(key)?.trim_start();
+        let rest = rest.strip_prefix('=')?.trim_start();
+        read_quoted(rest.strip_prefix('"')?).filter(|title| is_readable_title(title))
+    })
 }
 
 pub fn format_mission_date(time: SystemTime) -> String {
@@ -538,30 +469,6 @@ mod tests {
             "my.complex.name.Stratis".rsplit_once('.').map(|(_, w)| w),
             Some("Stratis")
         );
-    }
-
-    #[test]
-    fn scan_profile_missions_finds_nested_missions() {
-        let dir = tempfile::tempdir().unwrap();
-        let nested = dir
-            .path()
-            .join("missions")
-            .join("Campaign")
-            .join("chapter_one.Stratis");
-        fs::create_dir_all(&nested).unwrap();
-        fs::write(
-            nested.join("mission.sqm"),
-            r#"class ScenarioData { briefingName="Nested Mission"; };"#,
-        )
-        .unwrap();
-
-        let missions = scan_profile_missions(dir.path());
-
-        assert_eq!(missions.len(), 1);
-        assert_eq!(missions[0].display_name, "Nested Mission");
-        assert_eq!(missions[0].folder_name, "chapter_one.Stratis");
-        assert_eq!(missions[0].root_folder_name, "missions");
-        assert_eq!(missions[0].relative_parent, PathBuf::from("Campaign"));
     }
 
     #[test]

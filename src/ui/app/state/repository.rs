@@ -151,6 +151,7 @@ pub struct MissionRowGalleyCache {
     name_galleys: Vec<Option<Arc<Galley>>>,
     world_galleys: Vec<Option<Arc<Galley>>>,
     date_galleys: Vec<Option<Arc<Galley>>>,
+    title_galleys: Vec<Option<Arc<Galley>>>,
 }
 
 impl MissionRowGalleyCache {
@@ -177,6 +178,7 @@ impl MissionRowGalleyCache {
         self.name_galleys = vec![None; mission_count];
         self.world_galleys = vec![None; mission_count];
         self.date_galleys = vec![None; mission_count];
+        self.title_galleys = vec![None; mission_count];
     }
 
     pub fn name_slot(&mut self, index: usize) -> &mut Option<Arc<Galley>> {
@@ -189,6 +191,10 @@ impl MissionRowGalleyCache {
 
     pub fn date_slot(&mut self, index: usize) -> &mut Option<Arc<Galley>> {
         &mut self.date_galleys[index]
+    }
+
+    pub fn title_slot(&mut self, index: usize) -> &mut Option<Arc<Galley>> {
+        &mut self.title_galleys[index]
     }
 }
 

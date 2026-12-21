@@ -37,6 +37,8 @@ const MISSION_ROW_INNER_HEIGHT: f32 = 42.0;
 const MISSION_ROW_SPACING: f32 = 2.0;
 const MISSION_ROW_HEIGHT: f32 = MISSION_ROW_INNER_HEIGHT + MISSION_ROW_SPACING;
 const MISSION_SECTION_BOTTOM_MARGIN: f32 = 8.0;
+const MISSION_TITLE_GAP: f32 = 10.0;
+const MISSION_TITLE_MIN_WIDTH: f32 = 40.0;
 const MISSION_CACHE_TTL: Duration = Duration::from_secs(30);
 
 impl Foxy {
@@ -220,9 +222,9 @@ impl Foxy {
             )
         };
         let mut new_selection = self.repository_selection.clone();
-        if let Some(RepositorySelection::Mission(selected_mission_idx)) = &new_selection {
+        if let Some(RepositorySelection::Mission(selected_path)) = &new_selection {
             let selected_is_visible = entries.iter().any(|entry| {
-                matches!(entry, MissionListEntry::Mission { index, .. } if *index == *selected_mission_idx)
+                matches!(entry, MissionListEntry::Mission { mission, .. } if mission.path == *selected_path)
             });
             if !selected_is_visible {
                 new_selection = None;
@@ -261,9 +263,9 @@ impl Foxy {
                     let row_id =
                         ui.make_persistent_id(("editor_mission_row", selected_idx, row_idx));
                     let is_selected = match &entry {
-                        MissionListEntry::Mission { index, .. } => matches!(
+                        MissionListEntry::Mission { mission, .. } => matches!(
                             &self.repository_selection,
-                            Some(RepositorySelection::Mission(idx)) if *idx == *index
+                            Some(RepositorySelection::Mission(path)) if *path == mission.path
                         ),
                         _ => false,
                     };
@@ -278,7 +280,13 @@ impl Foxy {
                             format!("{}/", arma3_editor_display_name(name))
                         }
                         MissionListEntry::Mission { mission, .. } => {
-                            arma3_editor_display_name(&mission.display_name)
+                            let name = arma3_editor_display_name(&mission.display_name);
+                            match &mission.shared_title {
+                                Some(title) => {
+                                    format!("{name}, {}", arma3_editor_display_name(title))
+                                }
+                                None => name,
+                            }
                         }
                     };
                     response.widget_info(|| {
@@ -407,6 +415,7 @@ impl Foxy {
                             );
 
                             let date_pos = egui::pos2(badge_rect.left() - 10.0, rect.center().y);
+                            let date_left = date_pos.x - date_galley.size().x;
                             galley_cache::paint_anchored(
                                 ui,
                                 date_pos,
@@ -418,8 +427,10 @@ impl Foxy {
 
                             let name_rect = egui::Rect::from_min_max(
                                 egui::pos2(rect.left() + padding, rect.top()),
-                                egui::pos2(date_pos.x - 10.0, rect.bottom()),
+                                egui::pos2(date_left - 10.0, rect.bottom()),
                             );
+                            let title_left =
+                                name_rect.left() + name_galley.size().x + MISSION_TITLE_GAP;
                             galley_cache::paint_anchored(
                                 ui,
                                 egui::pos2(name_rect.left(), rect.center().y),
@@ -428,6 +439,27 @@ impl Foxy {
                                 name_color,
                                 Some(name_rect),
                             );
+
+                            let title_width = name_rect.right() - title_left;
+                            if let Some(title) = &mission.shared_title
+                                && title_width >= MISSION_TITLE_MIN_WIDTH
+                            {
+                                let title_galley = galley_cache::truncated_galley(
+                                    ui,
+                                    self.mission_row_galleys.title_slot(mission_index),
+                                    date_font.clone(),
+                                    title_width,
+                                    || arma3_editor_display_name(title),
+                                );
+                                galley_cache::paint_anchored(
+                                    ui,
+                                    egui::pos2(title_left, rect.center().y),
+                                    Align2::LEFT_CENTER,
+                                    title_galley,
+                                    date_color,
+                                    None,
+                                );
+                            }
                         }
                     }
 
@@ -442,8 +474,9 @@ impl Foxy {
                                 self.editor_mission_folder = path.clone();
                                 new_selection = None;
                             }
-                            MissionListEntry::Mission { index, .. } => {
-                                new_selection = Some(RepositorySelection::Mission(*index));
+                            MissionListEntry::Mission { mission, .. } => {
+                                new_selection =
+                                    Some(RepositorySelection::Mission(mission.path.clone()));
                             }
                         }
                     }
@@ -451,7 +484,7 @@ impl Foxy {
                         ui.ctx().output_mut(Foxy::set_pointing_cursor_output);
                     }
 
-                    if let MissionListEntry::Mission { index, mission } = entry {
+                    if let MissionListEntry::Mission { mission, .. } = entry {
                         let mut context_action = None;
                         attach_context_menu(
                             &response,
@@ -489,16 +522,18 @@ impl Foxy {
                             &mut context_action,
                         );
 
+                        if context_action.is_some() {
+                            new_selection =
+                                Some(RepositorySelection::Mission(mission.path.clone()));
+                        }
                         match context_action {
                             Some(RepositoryMissionContextAction::OpenFolder) => {
-                                new_selection = Some(RepositorySelection::Mission(*index));
                                 let _ = self.open_editor_mission_folder(
                                     mission.display_name.as_str(),
                                     mission.path.as_path(),
                                 );
                             }
                             Some(RepositoryMissionContextAction::CopyPath) => {
-                                new_selection = Some(RepositorySelection::Mission(*index));
                                 if let Ok(path) = std::path::absolute(&mission.path)
                                     && let Some(path) = path.to_str()
                                 {
@@ -508,7 +543,6 @@ impl Foxy {
                                 }
                             }
                             Some(RepositoryMissionContextAction::OpenInEditor) => {
-                                new_selection = Some(RepositorySelection::Mission(*index));
                                 self.request_editor_mission_launch(
                                     ui.ctx(),
                                     &effective,
@@ -518,15 +552,12 @@ impl Foxy {
                                 );
                             }
                             Some(RepositoryMissionContextAction::RemoveDependencies) => {
-                                new_selection = Some(RepositorySelection::Mission(*index));
                                 self.begin_remove_mission_dependencies(selected_idx, mission);
                             }
                             Some(RepositoryMissionContextAction::Duplicate) => {
-                                new_selection = Some(RepositorySelection::Mission(*index));
                                 self.begin_duplicate_mission(selected_idx, &profile_name, mission);
                             }
                             Some(RepositoryMissionContextAction::Delete) => {
-                                new_selection = Some(RepositorySelection::Mission(*index));
                                 self.begin_delete_mission(selected_idx, &profile_name, mission);
                             }
                             None => {}
@@ -648,18 +679,21 @@ impl Foxy {
         {
             log::warn!("Mission scan worker failed.");
         }
+        let space_dir = crate::core::game::spaces::game_space_dir_for(&space_id);
         self.mission_scan_worker = Some(std::thread::spawn(move || {
-            let missions = crate::core::arma3_missions::scan_profile_missions(&profile_path);
+            let scan =
+                crate::core::arma3_missions::scan_profile_missions(&profile_path, &space_dir);
             let _ = tx.send(crate::ui::app::MissionScanDelivery {
                 space_id,
                 generation,
                 list: CachedMissionList {
                     profile_name,
-                    missions,
+                    missions: scan.missions,
                     scanned_at: Instant::now(),
                 },
             });
             Self::request_background_repaint(repaint_ctx.as_ref());
+            scan.metadata_cache.save_if_changed();
         }));
     }
 
@@ -706,10 +740,16 @@ impl Foxy {
             .map(|p| p.path.clone());
 
         let missions = match profile_path {
-            Some(path) => crate::core::arma3_missions::scan_profile_missions(&path),
+            Some(path) => {
+                let space_dir = crate::core::game::spaces::active_game_space_dir();
+                crate::core::arma3_missions::scan_profile_missions(&path, &space_dir).missions
+            }
             None => Vec::new(),
         };
 
+        // A background scan still running started earlier and must not replace this result.
+        self.mission_scan_rx = None;
+        self.mission_scan_in_flight = None;
         self.cached_missions = Some(CachedMissionList {
             profile_name: profile_name.to_string(),
             missions: missions.clone(),
@@ -811,10 +851,13 @@ impl Foxy {
         let display_name = arma3_editor_display_name(&mission.display_name);
         let folder_name = arma3_editor_display_name(&mission.folder_name);
         let parent_display_name = arma3_editor_display_name(&relative_parent);
+        let shared_title =
+            arma3_editor_display_name(mission.shared_title.as_deref().unwrap_or_default());
 
         query.matches_any(&[
             mission.display_name.as_str(),
             mission.folder_name.as_str(),
+            shared_title.as_str(),
             display_name.as_str(),
             folder_name.as_str(),
             mission.world_name.as_str(),
@@ -920,11 +963,11 @@ impl Foxy {
 
         self.cached_missions = None;
         let refreshed = self.get_or_scan_missions(&pending.profile_name);
-        if let Some(new_idx) = refreshed.iter().position(|m| {
+        if let Some(duplicate) = refreshed.into_iter().find(|m| {
             m.folder_name.eq_ignore_ascii_case(&target_folder_name)
                 && m.path.parent() == Some(target_parent)
         }) {
-            self.repository_selection = Some(RepositorySelection::Mission(new_idx));
+            self.repository_selection = Some(RepositorySelection::Mission(duplicate.path));
         }
         self.pending_mission_duplicate = None;
         Ok(target_folder_name)
@@ -970,16 +1013,12 @@ impl Foxy {
         info!("Deleted mission {}", pending.mission.folder_name);
 
         self.cached_missions = None;
-        let refreshed = self.get_or_scan_missions(&pending.profile_name);
-        if let Some(RepositorySelection::Mission(selected_idx)) = self.repository_selection.clone()
-        {
-            if refreshed.is_empty() {
-                self.repository_selection = None;
-            } else {
-                self.repository_selection = Some(RepositorySelection::Mission(
-                    selected_idx.min(refreshed.len() - 1),
-                ));
-            }
+        self.get_or_scan_missions(&pending.profile_name);
+        if matches!(
+            &self.repository_selection,
+            Some(RepositorySelection::Mission(path)) if *path == pending.mission.path
+        ) {
+            self.repository_selection = None;
         }
         self.pending_mission_duplicate = None;
         self.pending_mission_delete = None;
@@ -1113,3 +1152,6 @@ impl Foxy {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

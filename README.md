@@ -396,6 +396,7 @@ Foxy stores app-global data at the config root and everything that belongs to on
 | `games/<space_id>/storage_targets.json` | Recorded storage devices of update targets, used to review a changed device |
 | `games/<space_id>/database.db` | Turso (SQLite-compatible) database state |
 | `games/<space_id>/benchmarks/` | Saved benchmark records and their log slices |
+| `games/<space_id>/editor_missions.json` | Cached editor mission names and details, reused while the mission files are unchanged and rebuilt when missing |
 | `games/<space_id>/paused_repositories.json` | Download pauses remembered per repository installation |
 | `games/<space_id>/empty_publications.json` | Accepted empty publications and retained-file removal scope |
 | `games/<space_id>/interrupted_updates/` | Notices for updates that still need verification after interruption |
