@@ -742,7 +742,7 @@ Only **Renderer** needs a restart. Storage type and memory pressure apply from t
 
 - **Open config directory** - opens the folder with Foxy's configuration, settings, and database files.
 - **Open log folder** - opens the folder with Foxy's log files.
-- **Export logs to ZIP** - packages diagnostic information, log files, and the last prepared cleanup file list into a timestamped ZIP archive for support.
+- **Export logs to ZIP** - packages diagnostic information, Foxy log files, and the last prepared cleanup file list into a timestamped ZIP archive for support. **Include Arma 3 logs when exporting logs** is enabled by default and adds available Arma 3 report and log files to the archive. Clear the checkbox to exclude them from every log export.
 - **Migrate from Swifty** - opens the [Swifty Migration](#swifty-migration) wizard.
 - **Reset all settings** - resets all settings to their defaults. Repository data is cleared too.
 - **Wipe Database** - removes all cached repository data from the database, optionally also deleting saved benchmarks. Use it only as a last resort.

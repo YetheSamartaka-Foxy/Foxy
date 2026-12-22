@@ -481,6 +481,22 @@ impl Foxy {
         ui.horizontal(|ui| {
             ui.add_space(horizontal_padding);
             let button_width = ui.available_width() - 2.0 * horizontal_padding;
+            Self::render_wrapped_settings_checkbox(
+                ui,
+                true,
+                &mut self.settings_view_state.include_arma3_logs_in_export,
+                tr("Include Arma 3 logs when exporting logs"),
+                Some(tr(
+                    "Include Arma 3 report and log files in diagnostic ZIP archives for support.",
+                )),
+                button_width,
+                changed,
+            );
+            ui.add_space(horizontal_padding);
+        });
+        ui.horizontal(|ui| {
+            ui.add_space(horizontal_padding);
+            let button_width = ui.available_width() - 2.0 * horizontal_padding;
             self.render_sized_export_logs_button(ui, Vec2::new(button_width, 40.0), 16.0);
             ui.add_space(horizontal_padding);
         });

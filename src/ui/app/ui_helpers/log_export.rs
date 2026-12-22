@@ -36,7 +36,13 @@ impl Foxy {
     }
 
     pub(crate) fn export_logs_tooltip(&self) -> String {
-        self.t("Package Foxy log files into a timestamped ZIP archive for sharing with support.")
+        if self.settings_view_state.include_arma3_logs_in_export {
+            self.t("Package Foxy and Arma 3 log files into a timestamped ZIP archive for sharing with support.")
+        } else {
+            self.t(
+                "Package Foxy log files into a timestamped ZIP archive for sharing with support.",
+            )
+        }
     }
 
     pub(crate) fn on_export_logs_to_zip(&mut self) {

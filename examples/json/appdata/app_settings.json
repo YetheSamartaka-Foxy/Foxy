@@ -4,6 +4,7 @@
   "show_debug_windows": false,
   "show_activity_log": false,
   "show_memory_diagnostics_icon": false,
+  "include_arma3_logs_in_export": true,
   "close_after_launch": true,
   "hide_to_tray_after_launch": false,
   "auto_recheck_on_launch": true,

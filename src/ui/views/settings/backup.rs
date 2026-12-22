@@ -733,11 +733,7 @@ impl Foxy {
             fs::File::create(&dest).map_err(|e| format!("Failed to create ZIP file: {e}"))?;
         let mut zip = zip::ZipWriter::new(file);
         let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-
-        zip.start_file("diagnostics_manifest.txt", options)
-            .map_err(|e| format!("ZIP manifest error: {e}"))?;
-        zip.write_all(self.build_diagnostics_manifest(&entries).as_bytes())
-            .map_err(|e| format!("Failed to write ZIP manifest: {e}"))?;
+        let mut manifest = self.build_diagnostics_manifest(&entries);
 
         let cleanup_files: Vec<_> = self
             .cleanup_plan_files
@@ -780,6 +776,24 @@ impl Foxy {
             zip.write_all(redacted.as_bytes())
                 .map_err(|e| format!("Failed to write {file_name} to ZIP: {e}"))?;
         }
+
+        let arma_logs = super::arma_logs::append_arma3_logs(
+            &mut zip,
+            options,
+            &super::arma_logs::arma3_log_roots(&self.settings_view_state),
+        )?;
+        manifest.push_str(&format!(
+            "arma3_logs_enabled={}\narma3_log_files={}\n",
+            self.settings_view_state.include_arma3_logs_in_export,
+            arma_logs.len(),
+        ));
+        for name in &arma_logs {
+            manifest.push_str(&format!("arma3_log_file={name}\n"));
+        }
+        zip.start_file("diagnostics_manifest.txt", options)
+            .map_err(|e| format!("ZIP manifest error: {e}"))?;
+        zip.write_all(manifest.as_bytes())
+            .map_err(|e| format!("Failed to write ZIP manifest: {e}"))?;
 
         zip.finish()
             .map_err(|e| format!("Failed to finalize ZIP: {e}"))?;

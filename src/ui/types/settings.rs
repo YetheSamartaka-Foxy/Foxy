@@ -39,6 +39,8 @@ pub struct SettingsViewState {
     /// samples in the log files. Off by default; costs disk and a little CPU.
     #[serde(default)]
     pub extended_diagnostics_logging: bool,
+    #[serde(default = "default_include_arma3_logs_in_export")]
+    pub include_arma3_logs_in_export: bool,
     /// Offer to save user-triggered rechecks and updates as benchmarks.
     #[serde(default)]
     pub benchmarks_enabled: bool,
@@ -287,6 +289,10 @@ fn default_auto_recheck_on_launch() -> bool {
     true
 }
 
+fn default_include_arma3_logs_in_export() -> bool {
+    true
+}
+
 fn default_periodic_remote_check_enabled() -> bool {
     true
 }
@@ -365,6 +371,7 @@ impl Default for SettingsViewState {
             show_memory_diagnostics_icon: false,
             show_fps_counter: false,
             extended_diagnostics_logging: false,
+            include_arma3_logs_in_export: default_include_arma3_logs_in_export(),
             benchmarks_enabled: false,
             extended_diagnostics_by_benchmarks: false,
             hide_repository_image: false,

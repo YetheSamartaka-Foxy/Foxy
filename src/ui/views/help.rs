@@ -502,6 +502,7 @@ impl Foxy {
                     "Direct download previews existing files before replacing them, and a failed or cancelled transfer keeps the previous complete file.",
                     "If Foxy cannot read a settings or repository file, it keeps a .unreadable copy next to it and asks before replacing the file.",
                     "Use Export logs to ZIP to package diagnostic logs and the last prepared cleanup list into a timestamped archive for support. The button is in Settings and the footer, and next to most error messages.",
+                    "Log exports include available Arma 3 report and log files by default. You can turn this off in Application settings.",
                     "If something looks wrong after an interrupted or unusual update, start with Quick local check, then Refresh, and only use Recheck repository integrity if the normal checks do not resolve it.",
                 ],
             ),

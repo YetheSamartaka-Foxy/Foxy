@@ -1,3 +1,5 @@
+# 1.3.0
+
 # 1.2.4
 ## Added
 - Server admins can add an optional `description` for each repository when generating `repository_space.json` with `create-space`. Foxy shows descriptions in the **Available repositories** list, on repository pages, and in sidebar tooltips. The space filter also searches descriptions.

@@ -5,6 +5,7 @@ mod app_paths;
 mod app_proxy;
 mod app_resources;
 mod application;
+mod arma_logs;
 mod backup;
 mod benchmarks;
 mod customization;
