@@ -354,6 +354,9 @@ impl Foxy {
             polls.stop(&mut self.frame_cost);
             return;
         }
+        if let Some(delay) = self.ui_launch_stability.record_frame() {
+            ctx.request_repaint_after(crate::ui::app::pace_for_software_ui(delay));
+        }
 
         super::keyboard_focus::repair_lost_keyboard_focus();
         if self.render_configuration_recovery_error(&ctx) {

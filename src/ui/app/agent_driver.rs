@@ -1215,6 +1215,7 @@ impl Foxy {
             Err(err) => {
                 log::error!("Failed to start agent GUI driver: {}", err);
                 eprintln!("FATAL: Failed to start agent GUI driver: {err}");
+                crate::core::utils::renderer_fallback::clear_launch_attempt();
                 std::process::exit(1);
             }
         }

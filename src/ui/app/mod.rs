@@ -565,6 +565,7 @@ pub struct Foxy {
     pub pending_repository_visual_folder_delete: Option<RepositoryVisualFolderDeleteState>,
     pub startup_frame_rendered: bool,
     pub startup_tasks_started: bool,
+    pub(crate) ui_launch_stability: crate::core::utils::renderer_fallback::LaunchStabilityTracker,
     /// Build the startup storage summary off-thread because it can take hundreds of milliseconds.
     pub(crate) startup_diagnostics_rx: Option<StdReceiver<api::StartupDiagnosticsReport>>,
 

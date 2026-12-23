@@ -171,7 +171,10 @@ impl Foxy {
             ui.label(self.t("Restore access to the game-space files and restart Foxy. Your pending recovery data has been kept."));
             ui.label(error);
             self.render_export_logs_button(ui);
-            if ui.button(self.t("Close Foxy")).clicked() { std::process::exit(1); }
+            if ui.button(self.t("Close Foxy")).clicked() {
+                crate::core::utils::renderer_fallback::clear_launch_attempt();
+                std::process::exit(1);
+            }
         });
         true
     }

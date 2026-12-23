@@ -1000,6 +1000,7 @@ const APP_GLOBAL_FOXY_FIELDS: &[&str] = &[
     "needs_repaint",
     "startup_frame_rendered",
     "startup_tasks_started",
+    "ui_launch_stability",
     "startup_first_frame_at",
     // Machine summary is host-wide and built once per launch.
     "startup_diagnostics_rx",

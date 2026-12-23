@@ -1,9 +1,22 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::{Duration, Instant};
 
 use super::app_paths;
 
 pub const WGPU_CRASH_MARKER_FILE: &str = "wgpu_crash.flag";
 pub const RENDERER_FALLBACK_NOTICE_FILE: &str = "renderer_fallback_notice.flag";
+/// Require several presented frames and a short live window before treating a graphics launch as stable.
+pub const LAUNCH_STABLE_FRAMES: u32 = 4;
+pub const LAUNCH_STABLE_DURATION: Duration = Duration::from_secs(10);
+const LAUNCH_STABILITY_POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+const ACTIVE_GRAPHICS_INACTIVE: u8 = 0;
+const ACTIVE_GRAPHICS_WGPU_FULL: u8 = 1;
+const ACTIVE_GRAPHICS_WGPU_SAFE_BACKEND: u8 = 2;
+const ACTIVE_GRAPHICS_GLOW: u8 = 3;
+
+static ACTIVE_UI_GRAPHICS: AtomicU8 = AtomicU8::new(ACTIVE_GRAPHICS_INACTIVE);
 
 pub fn wgpu_crash_marker_path() -> PathBuf {
     app_paths::foxy_data_dir().join(WGPU_CRASH_MARKER_FILE)
@@ -132,7 +145,7 @@ pub fn record_launch_attempt(stage: GraphicsLaunchStage) {
         return;
     }
     let contents = format!(
-        "stage={}\nPresent while a Foxy UI launch is in progress. Left behind when the launch died before the window opened.\n",
+        "stage={}\nPresent while a Foxy UI launch is stabilizing, or written after a native graphics crash.\n",
         stage.name()
     );
     if let Err(err) = std::fs::write(&path, contents) {
@@ -148,12 +161,202 @@ pub fn clear_launch_attempt() {
     }
 }
 
+pub fn set_active_ui_graphics(is_wgpu: bool, stage: GraphicsLaunchStage) {
+    let encoded = if !is_wgpu {
+        ACTIVE_GRAPHICS_GLOW
+    } else {
+        match stage {
+            GraphicsLaunchStage::Full => ACTIVE_GRAPHICS_WGPU_FULL,
+            GraphicsLaunchStage::SafeBackend => ACTIVE_GRAPHICS_WGPU_SAFE_BACKEND,
+            GraphicsLaunchStage::Glow => ACTIVE_GRAPHICS_GLOW,
+        }
+    };
+    ACTIVE_UI_GRAPHICS.store(encoded, Ordering::Release);
+}
+
+pub fn clear_active_ui_graphics() {
+    ACTIVE_UI_GRAPHICS.store(ACTIVE_GRAPHICS_INACTIVE, Ordering::Release);
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub fn active_wgpu_launch_stage() -> Option<GraphicsLaunchStage> {
+    match ACTIVE_UI_GRAPHICS.load(Ordering::Acquire) {
+        ACTIVE_GRAPHICS_WGPU_FULL => Some(GraphicsLaunchStage::Full),
+        ACTIVE_GRAPHICS_WGPU_SAFE_BACKEND => Some(GraphicsLaunchStage::SafeBackend),
+        _ => None,
+    }
+}
+
+/// Graphics runtimes, GPU drivers, and present-hook overlays that can fault in wgpu presentation.
+#[cfg(any(target_os = "windows", test))]
+pub fn is_graphics_crash_module(module_name: &str) -> bool {
+    let base = module_name
+        .trim()
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if base.is_empty() {
+        return false;
+    }
+    const EXACT_MODULES: &[&str] = &[
+        "d3d9.dll",
+        "d3d10warp.dll",
+        "d3d11.dll",
+        "d3d12.dll",
+        "d3d12core.dll",
+        "dcomp.dll",
+        "dwmapi.dll",
+        "dxgi.dll",
+        "libgallium_wgl.dll",
+        "opengl32.dll",
+        "vulkan-1.dll",
+    ];
+    if EXACT_MODULES.contains(&base.as_str()) {
+        return true;
+    }
+    const MODULE_PREFIXES: &[&str] = &[
+        "amdvlk",
+        "amdxc",
+        "amdxn",
+        "atidxx",
+        "atig6",
+        "atio6",
+        "discordhook",
+        "eosovh",
+        "gameoverlayrenderer",
+        "graphics-hook",
+        "ig9icd",
+        "ig11icd",
+        "igc",
+        "igd10",
+        "igd12",
+        "igdgmm",
+        "igvk",
+        "igxelpicd",
+        "nvapi",
+        "nvcuda",
+        "nvd3dum",
+        "nvgpucomp",
+        "nvldumd",
+        "nvoglv",
+        "nvrtum",
+        "nvspcap",
+        "nvvk",
+        "nvwgf2um",
+        "obs-vulkan",
+        "owclient",
+        "qcdx",
+        "qcvk",
+        "reshade",
+        "rtsshooks",
+        "specialk",
+        "vk_swiftshader",
+        "vklayer_",
+    ];
+    MODULE_PREFIXES
+        .iter()
+        .any(|prefix| base.starts_with(prefix))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn should_arm_fallback_for_native_crash(
+    active_wgpu_stage: Option<GraphicsLaunchStage>,
+    launch_attempt_pending: bool,
+    module_name: &str,
+) -> Option<GraphicsLaunchStage> {
+    let stage = active_wgpu_stage?;
+    (launch_attempt_pending || is_graphics_crash_module(module_name)).then_some(stage)
+}
+
+#[cfg(target_os = "windows")]
+pub fn record_native_graphics_crash_if_wgpu(module_name: &str) -> bool {
+    let Some(stage) = should_arm_fallback_for_native_crash(
+        active_wgpu_launch_stage(),
+        ui_launch_attempt_path().exists(),
+        module_name,
+    ) else {
+        return false;
+    };
+    forget_graphics_backend();
+    record_launch_attempt(stage);
+    true
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LaunchStabilityUpdate {
+    Wait(Duration),
+    Confirmed { backend: Option<String> },
+    AlreadyConfirmed,
+}
+
+#[derive(Debug)]
+pub struct LaunchStabilityTracker {
+    rendered_frames: u32,
+    first_frame_at: Option<Instant>,
+    confirmed: bool,
+    pending_graphics_backend: Option<String>,
+}
+
+impl LaunchStabilityTracker {
+    pub fn new(pending_graphics_backend: Option<String>) -> Self {
+        Self {
+            rendered_frames: 0,
+            first_frame_at: None,
+            confirmed: false,
+            pending_graphics_backend,
+        }
+    }
+
+    pub fn set_pending_graphics_backend(&mut self, backend: impl Into<String>) {
+        if !self.confirmed {
+            self.pending_graphics_backend = Some(backend.into());
+        }
+    }
+
+    pub fn advance(&mut self, now: Instant) -> LaunchStabilityUpdate {
+        if self.confirmed {
+            return LaunchStabilityUpdate::AlreadyConfirmed;
+        }
+        let first_frame_at = *self.first_frame_at.get_or_insert(now);
+        self.rendered_frames = self.rendered_frames.saturating_add(1);
+        if self.rendered_frames < LAUNCH_STABLE_FRAMES {
+            return LaunchStabilityUpdate::Wait(LAUNCH_STABILITY_POLL_INTERVAL);
+        }
+        let elapsed = now.saturating_duration_since(first_frame_at);
+        if elapsed < LAUNCH_STABLE_DURATION {
+            return LaunchStabilityUpdate::Wait(LAUNCH_STABLE_DURATION - elapsed);
+        }
+        self.confirmed = true;
+        LaunchStabilityUpdate::Confirmed {
+            backend: self.pending_graphics_backend.take(),
+        }
+    }
+
+    pub fn record_frame(&mut self) -> Option<Duration> {
+        match self.advance(Instant::now()) {
+            LaunchStabilityUpdate::Wait(delay) => Some(delay),
+            LaunchStabilityUpdate::Confirmed { backend } => {
+                if let Some(backend) = backend {
+                    remember_graphics_backend(&backend);
+                }
+                clear_launch_attempt();
+                None
+            }
+            LaunchStabilityUpdate::AlreadyConfirmed => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        GraphicsLaunchStage, next_launch_stage, parse_graphics_backend_record,
-        parse_launch_attempt_record,
+        GraphicsLaunchStage, LAUNCH_STABLE_DURATION, LAUNCH_STABLE_FRAMES, LaunchStabilityTracker,
+        LaunchStabilityUpdate, is_graphics_crash_module, next_launch_stage,
+        parse_graphics_backend_record, parse_launch_attempt_record,
+        should_arm_fallback_for_native_crash,
     };
+    use std::time::{Duration, Instant};
 
     #[test]
     fn accepts_a_plain_token_with_any_line_ending_or_bom() {
@@ -218,5 +421,116 @@ mod tests {
                 "{raw:?} should be rejected"
             );
         }
+    }
+
+    #[test]
+    fn launch_stability_requires_both_frames_and_uptime_before_confirming() {
+        let mut tracker = LaunchStabilityTracker::new(Some("vulkan".to_string()));
+        let start = Instant::now();
+
+        for idx in 0..(LAUNCH_STABLE_FRAMES - 1) {
+            assert!(matches!(
+                tracker.advance(start + Duration::from_millis(200 * u64::from(idx))),
+                LaunchStabilityUpdate::Wait(_)
+            ));
+        }
+
+        let before_deadline = start + LAUNCH_STABLE_DURATION - Duration::from_secs(1);
+        assert_eq!(
+            tracker.advance(before_deadline),
+            LaunchStabilityUpdate::Wait(Duration::from_secs(1))
+        );
+
+        let at_deadline = start + LAUNCH_STABLE_DURATION;
+        assert_eq!(
+            tracker.advance(at_deadline),
+            LaunchStabilityUpdate::Confirmed {
+                backend: Some("vulkan".to_string()),
+            }
+        );
+        assert_eq!(
+            tracker.advance(at_deadline + Duration::from_secs(1)),
+            LaunchStabilityUpdate::AlreadyConfirmed
+        );
+    }
+
+    #[test]
+    fn launch_stability_does_not_confirm_after_only_two_frames_even_after_long_uptime() {
+        let mut tracker = LaunchStabilityTracker::new(Some("vulkan".to_string()));
+        let start = Instant::now();
+        assert!(matches!(
+            tracker.advance(start),
+            LaunchStabilityUpdate::Wait(_)
+        ));
+        assert!(matches!(
+            tracker.advance(start + LAUNCH_STABLE_DURATION + Duration::from_secs(5)),
+            LaunchStabilityUpdate::Wait(_)
+        ));
+    }
+
+    #[test]
+    fn graphics_crash_module_matches_runtime_drivers_and_overlays() {
+        for module in [
+            "d3d11.dll",
+            "D3D12Core.dll",
+            "C:\\Windows\\System32\\dxgi.dll",
+            "vulkan-1.dll",
+            "nvoglv64.dll",
+            "nvwgf2umx.dll",
+            "amdvlk64.dll",
+            "igvk64.dll",
+            "RTSSHooks64.dll",
+            "DiscordHook64.dll",
+        ] {
+            assert!(
+                is_graphics_crash_module(module),
+                "{module} should be treated as a graphics crash module"
+            );
+        }
+
+        for module in [
+            "",
+            "Foxy.exe",
+            "ntdll.dll",
+            "KERNELBASE.dll",
+            "<unknown module>",
+        ] {
+            assert!(
+                !is_graphics_crash_module(module),
+                "{module} should not match as a graphics crash module"
+            );
+        }
+    }
+
+    #[test]
+    fn native_crash_arms_fallback_during_startup_or_in_graphics_modules_under_wgpu() {
+        assert_eq!(
+            should_arm_fallback_for_native_crash(
+                Some(GraphicsLaunchStage::Full),
+                false,
+                "d3d11.dll"
+            ),
+            Some(GraphicsLaunchStage::Full)
+        );
+        assert_eq!(
+            should_arm_fallback_for_native_crash(
+                Some(GraphicsLaunchStage::SafeBackend),
+                true,
+                "<unknown module>"
+            ),
+            Some(GraphicsLaunchStage::SafeBackend)
+        );
+        assert_eq!(
+            should_arm_fallback_for_native_crash(
+                Some(GraphicsLaunchStage::Full),
+                false,
+                "ntdll.dll"
+            ),
+            None
+        );
+        assert_eq!(
+            should_arm_fallback_for_native_crash(None, true, "d3d11.dll"),
+            None
+        );
     }
 }

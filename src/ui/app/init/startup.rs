@@ -591,6 +591,9 @@ impl Foxy {
             pending_repository_visual_folder_delete: None,
             startup_frame_rendered: false,
             startup_tasks_started: false,
+            ui_launch_stability: crate::core::utils::renderer_fallback::LaunchStabilityTracker::new(
+                None,
+            ),
             startup_diagnostics_rx: None,
             startup_first_frame_at: None,
             startup_quick_scan_requested: 0,
@@ -827,14 +830,14 @@ impl Foxy {
         app.apply_runtime_ui_scale(&cc.egui_ctx);
 
         let active_renderer = if let Some(render_state) = cc.wgpu_render_state.as_ref() {
-            // Reaching here means the instance, adapter and device all came up on
-            // this backend, so it is safe to pin the next launch to it.
+            // Defer pinning the backend until rendered frames survive startup stabilization.
             let info = render_state.adapter.get_info();
             crate::core::utils::software_gl::note_software_renderer(&info.name);
             if info.device_type == eframe::wgpu::DeviceType::Cpu {
                 crate::core::utils::software_gl::mark_software_ui();
             }
-            crate::core::utils::renderer_fallback::remember_graphics_backend(info.backend.to_str());
+            app.ui_launch_stability
+                .set_pending_graphics_backend(info.backend.to_str());
             "wgpu"
         } else {
             if let Some(gl) = cc.gl.as_ref() {

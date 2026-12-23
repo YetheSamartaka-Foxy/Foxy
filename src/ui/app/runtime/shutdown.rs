@@ -30,7 +30,10 @@ impl Foxy {
             match crate::core::tasks::download_files::UpdateRollbackSession::request_process_restore(
                 &root,
             ) {
-                Ok(()) => std::process::exit(1),
+                Ok(()) => {
+                    crate::core::utils::renderer_fallback::clear_launch_attempt();
+                    std::process::exit(1);
+                }
                 Err(err) => {
                     log::error!("Could not preserve interrupted restoration: {err}");
                     self.show_error_toast(self.t("Recovery information could not be saved. Keep Foxy open and restore access to its temporary folder."));

@@ -274,6 +274,12 @@ fn install_native_crash_handler() {
         );
         eprintln!("{message}");
         log::error!("{message}");
+        if core::utils::renderer_fallback::record_native_graphics_crash_if_wgpu(&module) {
+            log::error!(
+                "Armed graphics renderer fallback for the next launch after native crash in {}",
+                module
+            );
+        }
         EXCEPTION_CONTINUE_SEARCH
     }
 

@@ -2,9 +2,9 @@ use super::app::Foxy;
 use super::app::agent_driver::AgentGuiLaunchConfig;
 use super::app::debug_modals::DebugModal;
 use crate::core::utils::renderer_fallback::{
-    GraphicsLaunchStage, clear_launch_attempt, forget_graphics_backend, next_launch_stage,
-    previous_launch_attempt, record_launch_attempt, remembered_graphics_backend,
-    renderer_fallback_notice_path, wgpu_crash_marker_path,
+    GraphicsLaunchStage, clear_active_ui_graphics, clear_launch_attempt, forget_graphics_backend,
+    next_launch_stage, previous_launch_attempt, record_launch_attempt, remembered_graphics_backend,
+    renderer_fallback_notice_path, set_active_ui_graphics, wgpu_crash_marker_path,
 };
 use crate::ui::types::{SettingsViewState, UiRendererPreference};
 use eframe::NativeOptions;
@@ -55,16 +55,17 @@ pub(crate) fn main(
     let stage = launch_stage_after_previous_attempt();
     let run = |viewport: ViewportBuilder, pin_backend: bool| {
         let (options, pinned) = build_native_options(viewport, pin_backend, stage);
+        let is_wgpu = matches!(options.renderer, eframe::Renderer::Wgpu);
         let debug_modals = debug_modals.clone();
         let agent_gui = agent_gui.clone();
         let started = started.clone();
+        set_active_ui_graphics(is_wgpu, stage);
         record_launch_attempt(stage);
         let result = eframe::run_native(
             "Foxy",
             options,
             Box::new(move |cc| {
                 started.store(true, std::sync::atomic::Ordering::SeqCst);
-                clear_launch_attempt();
                 Ok(Box::new(Foxy::new(
                     cc,
                     debug_mode,
@@ -74,6 +75,7 @@ pub(crate) fn main(
                 )))
             }),
         );
+        clear_active_ui_graphics();
         (result, pinned)
     };
 
@@ -90,6 +92,10 @@ pub(crate) fn main(
         }
         other => other,
     };
+
+    if result.is_ok() && started.load(std::sync::atomic::Ordering::SeqCst) {
+        clear_launch_attempt();
+    }
 
     if let Err(err) = result {
         log::error!("Failed to start Foxy UI: {}", err);
@@ -198,13 +204,13 @@ fn build_root_viewport(icon_rgba: Vec<u8>, icon_width: u32, icon_height: u32) ->
     viewport
 }
 
-/// A prior crash marker selects the fallback rung; constructing the app clears it, while native graphics crashes leave it for the next launch.
+/// A prior crash marker selects the fallback rung; stabilizing frames or a clean exit clears it, while native graphics crashes leave it for the next launch.
 fn launch_stage_after_previous_attempt() -> GraphicsLaunchStage {
     let previous = previous_launch_attempt();
     let stage = next_launch_stage(previous);
     if let Some(previous) = previous {
         log::warn!(
-            "The previous UI launch (graphics stage {:?}) ended before the app window was constructed; starting this launch at graphics stage {:?}",
+            "The previous UI launch (graphics stage {:?}) ended abnormally in the graphics stack; starting this launch at graphics stage {:?}",
             previous,
             stage
         );
@@ -484,11 +490,11 @@ fn configure_native_graphics(
     }
 
     if stage == GraphicsLaunchStage::SafeBackend {
-        // If the remembered backend's enumeration crashes, use and record the safe backend when it reaches a window.
+        // If the previous backend crashed, try the safe backend and remember it only after frames stabilize.
         forget_graphics_backend();
         create_new.instance_descriptor.backends = safe_backend();
         log::warn!(
-            "Configured graphics backend {:?} only, because the previous launch died while enumerating every backend. Set WGPU_BACKEND to override.",
+            "Configured graphics backend {:?} only, because the previous launch crashed under the previous graphics backend. Set WGPU_BACKEND to override.",
             safe_backend()
         );
         return false;
