@@ -664,7 +664,8 @@ impl Foxy {
         ui.horizontal(|ui| {
             ui.add_space(horizontal_padding);
             let button_width = ui.available_width() - 2.0 * horizontal_padding;
-            let sync_active = self.repository_sync_active();
+            let sync_active = self.repository_check_or_sync_active()
+                || !self.startup_recheck_queue.is_empty();
             let wipe_button = ui
                 .add_enabled_ui(!sync_active && self.client_db_admission.allows(), |ui| {
                     let wipe_fill = self.color_success_muted();

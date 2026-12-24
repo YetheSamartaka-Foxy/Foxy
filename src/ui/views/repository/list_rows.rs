@@ -241,7 +241,8 @@ impl Foxy {
             .repository_space_bulk_progress
             .as_ref()
             .is_some_and(|p| p.space_id == space_id && p.completed_count < p.total_count);
-        let space_buttons_disabled = self.syncing_repository.is_some() || space_bulk_in_progress;
+        let space_buttons_disabled =
+            self.repository_sync_or_check_busy_reason().is_some() || space_bulk_in_progress;
         let quick_check_running = self.current_sync_mode == Some(SyncMode::QuickCheckOnly);
         let mut context_action = None;
         attach_context_menu(
@@ -459,6 +460,7 @@ impl Foxy {
             );
         }
 
+        let folder_buttons_disabled = self.repository_sync_or_check_busy_reason().is_some();
         let mut context_action = None;
         attach_context_menu(
             &resp,
@@ -484,15 +486,18 @@ impl Foxy {
                     RepositoryVisualFolderRowContextAction::QuickLocalCheck,
                     self.t("Quick local check folder"),
                 )
-                .separator_before(),
+                .separator_before()
+                .disabled_if(folder_buttons_disabled),
                 ContextMenuItem::new(
                     RepositoryVisualFolderRowContextAction::RemoteRecheck,
                     self.t("Remote recheck folder"),
-                ),
+                )
+                .disabled_if(folder_buttons_disabled),
                 ContextMenuItem::new(
                     RepositoryVisualFolderRowContextAction::Update,
                     self.t("Update folder"),
-                ),
+                )
+                .disabled_if(folder_buttons_disabled),
                 ContextMenuItem::new(
                     RepositoryVisualFolderRowContextAction::Delete,
                     self.t("Delete folder"),
@@ -805,6 +810,7 @@ impl Foxy {
 
         let is_first_repo = repo_index == 0;
         let is_last_repo = repo_index + 1 >= self.repository_view_state.repositories.len();
+        let check_busy = self.repository_sync_or_check_busy_reason().is_some();
         let mut context_action: Option<RepositoryListContextAction> = None;
         attach_context_menu(
             &resp,
@@ -839,12 +845,12 @@ impl Foxy {
                     self.t("Quick local check"),
                 )
                 .separator_before()
-                .disabled_if(is_local || self.current_sync_mode == Some(SyncMode::QuickCheckOnly)),
+                .disabled_if(is_local || check_busy),
                 ContextMenuItem::new(
                     RepositoryListContextAction::RemoteRecheck,
                     self.t("Remote data recheck"),
                 )
-                .disabled_if(is_local || self.syncing_repository.is_some()),
+                .disabled_if(is_local || check_busy),
                 ContextMenuItem::new(
                     RepositoryListContextAction::OpenLocalPath,
                     self.t("Open repository local path"),
@@ -860,14 +866,14 @@ impl Foxy {
                     self.t("Force redownload repository"),
                 )
                 .separator_before()
-                .disabled_if(is_local || db_wipe_pending)
+                .disabled_if(is_local || db_wipe_pending || check_busy)
                 .danger(),
                 ContextMenuItem::new(
                     RepositoryListContextAction::WipeRepositoryDb,
                     self.t("Wipe repository database entries"),
                 )
                 .separator_before()
-                .disabled_if(is_local || db_wipe_pending)
+                .disabled_if(is_local || db_wipe_pending || check_busy)
                 .danger(),
                 ContextMenuItem::new(
                     RepositoryListContextAction::Delete,

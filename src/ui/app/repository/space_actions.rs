@@ -435,7 +435,8 @@ impl Foxy {
         if self.pending_download_retry.is_some()
             || self.pending_link_target_sync.is_some()
             || self.database_updates_blocked()
-            || self.repository_sync_active()
+            || self.repository_check_or_sync_active()
+            || !self.startup_recheck_queue.is_empty()
             || self.is_direct_download_running()
             || self.retained_files_cleanup_in_flight
             || self.pending_retained_file_removal.is_some()
@@ -579,12 +580,15 @@ impl Foxy {
             }
         }
         self.finish_repository_space_bulk_if_done();
+        let dropped_startup = self.startup_recheck_queue.len();
+        self.startup_recheck_queue.clear();
         let cancelled_job = self.cancel_scheduled_job_run();
-        if dropped_folder > 0 || !dropped_space.is_empty() || cancelled_job {
+        if dropped_folder > 0 || !dropped_space.is_empty() || dropped_startup > 0 || cancelled_job {
             info!(
-                "Cancel stopped queued work: folder_entries={} space_entries={} scheduled_job={}",
+                "Cancel stopped queued work: folder_entries={} space_entries={} startup_entries={} scheduled_job={}",
                 dropped_folder,
                 dropped_space.len(),
+                dropped_startup,
                 cancelled_job
             );
         }
@@ -592,9 +596,13 @@ impl Foxy {
 
     pub(in crate::ui::app) fn process_repository_visual_folder_sync_queue(&mut self) {
         if self.pending_download_retry.is_some()
+            || self.pending_link_target_sync.is_some()
             || self.database_updates_blocked()
-            || self.repository_sync_active()
+            || self.repository_check_or_sync_active()
+            || !self.startup_recheck_queue.is_empty()
             || self.is_direct_download_running()
+            || self.retained_files_cleanup_in_flight
+            || self.pending_retained_file_removal.is_some()
         {
             return;
         }
@@ -646,7 +654,8 @@ impl Foxy {
 
     pub(in crate::ui::app) fn process_addon_hash_recalc_queue(&mut self) {
         if self.database_updates_blocked()
-            || self.repository_sync_active()
+            || self.repository_check_or_sync_active()
+            || !self.startup_recheck_queue.is_empty()
             || self.is_direct_download_running()
             || self.addon_hash_recalc_in_flight
         {
@@ -832,5 +841,57 @@ mod tests {
             repository_space_sync_targets(&space, &repositories, &folders),
             vec![2, 3, 1, 0]
         );
+    }
+
+    #[test]
+    fn space_and_folder_sync_queues_wait_while_background_check_runs() {
+        let mut app = Foxy::new_headless(&eframe::egui::Context::default());
+        let space = space();
+        let repo = repository(&space.entries[0].address, Some(&space.id));
+        let repo_target = repo_key(&repo);
+        app.repository_spaces = vec![space.clone()];
+        app.repository_view_state.repositories = vec![repo];
+
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        app.quick_scan_worker = Some(std::thread::spawn(move || {
+            let _ = rx.recv();
+        }));
+
+        app.repository_space_sync_queue
+            .push_back(QueuedRepositorySpaceSync {
+                space_id: space.id.clone(),
+                target: repo_target.clone(),
+                mode: SyncMode::RemoteRefreshOnly,
+            });
+        app.repository_visual_folder_sync_queue
+            .push_back(QueuedRepositoryVisualFolderSync {
+                folder_id: "folder-1".to_string(),
+                target: repo_target,
+                mode: SyncMode::QuickCheckOnly,
+            });
+
+        app.process_repository_space_sync_queue();
+        app.process_repository_visual_folder_sync_queue();
+        assert_eq!(app.repository_space_sync_queue.len(), 1);
+        assert_eq!(app.repository_visual_folder_sync_queue.len(), 1);
+        assert!(app.syncing_repository.is_none());
+
+        drop(tx);
+        if let Some(worker) = app.quick_scan_worker.take() {
+            worker.join().expect("parked quick scan worker");
+        }
+    }
+
+    #[test]
+    fn drop_queued_repository_runs_also_clears_startup_recheck_queue() {
+        let mut app = Foxy::new_headless(&eframe::egui::Context::default());
+        app.startup_recheck_queue.push_back((
+            "https://repo.example.invalid/RepoAlpha/".to_string(),
+            "R:/Mods/RepoAlpha".to_string(),
+            SyncMode::RemoteRefreshOnly,
+        ));
+
+        app.drop_queued_repository_runs();
+        assert!(app.startup_recheck_queue.is_empty());
     }
 }

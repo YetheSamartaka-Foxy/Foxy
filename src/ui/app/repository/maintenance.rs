@@ -149,7 +149,8 @@ impl Foxy {
     }
 
     pub fn delete_addon_from_storage_and_database(&mut self, addon_name: &str, addon_path: &str) {
-        if self.repository_sync_active()
+        if self.repository_check_or_sync_active()
+            || !self.startup_recheck_queue.is_empty()
             || self.is_direct_download_running()
             || self.retained_files_cleanup_in_flight
             || self.pending_retained_file_removal.is_some()
@@ -222,8 +223,14 @@ impl Foxy {
 
     /// A user wipe drops the verified-hash record so the next check reads every file; measurement-only cleanup may preserve it.
     pub fn wipe_repository_database_entries(&mut self, repo_idx: usize, forget_hash_record: bool) {
-        if self.repository_sync_active() || self.is_direct_download_running() {
-            warn!("Repository database wipe ignored: sync worker is currently active");
+        if self.repository_check_or_sync_active()
+            || !self.startup_recheck_queue.is_empty()
+            || self.is_direct_download_running()
+        {
+            warn!("Repository database wipe ignored: sync or background check worker is currently active");
+            if let Some(reason) = self.repository_sync_or_check_busy_reason() {
+                self.show_error_toast(reason);
+            }
             return;
         }
 

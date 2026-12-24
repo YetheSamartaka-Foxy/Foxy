@@ -168,7 +168,7 @@ impl Foxy {
                         });
 
                         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                            let is_syncing_anything = self.syncing_repository.is_some();
+                            let busy_reason = self.repository_sync_or_check_busy_reason();
                             let space_bulk_in_progress = self
                                 .repository_space_bulk_progress
                                 .as_ref()
@@ -176,24 +176,13 @@ impl Foxy {
                                     p.space_id == space.id
                                         && p.completed_count < p.total_count
                                 });
-                            let buttons_disabled = is_syncing_anything || space_bulk_in_progress;
-                            let quick_check_disabled =
-                                self.current_sync_mode == Some(SyncMode::QuickCheckOnly);
-                            let quick_check_enabled = !buttons_disabled && !quick_check_disabled;
+                            let buttons_disabled =
+                                busy_reason.is_some() || space_bulk_in_progress;
+                            let quick_check_enabled = !buttons_disabled;
                             let op_in_progress = if space_bulk_in_progress {
                                 self.t("Operation in progress")
-                            } else if let Some(repo) = self
-                                .syncing_repository
-                                .and_then(|idx| {
-                                    self.repository_view_state.repositories.get(idx)
-                                })
-                            {
-                                self.t_fmt(
-                                    "Operation in progress: {repo}",
-                                    &[("repo", repo.name.clone())],
-                                )
                             } else {
-                                self.t("Operation in progress")
+                                busy_reason.unwrap_or_else(|| self.t("Operation in progress"))
                             };
                             let settings_button = Self::repository_toolbar_icon_button(
                                 ui,

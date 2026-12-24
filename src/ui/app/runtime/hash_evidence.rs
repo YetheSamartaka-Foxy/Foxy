@@ -165,7 +165,7 @@ impl Foxy {
                     if ui
                         .add_enabled(
                             !self.hash_evidence_retry_in_flight
-                                && !self.repository_sync_active()
+                                && !self.repository_check_or_sync_active()
                                 && !self.is_direct_download_running(),
                             egui::Button::new(if self.hash_evidence_retry_in_flight {
                                 self.t("Saving verification evidence...")
@@ -180,7 +180,7 @@ impl Foxy {
                     if ui
                         .add_enabled(
                             !self.hash_evidence_retry_in_flight
-                                && !self.repository_sync_active()
+                                && !self.repository_check_or_sync_active()
                                 && !self.is_direct_download_running(),
                             egui::Button::new(self.t("Discard")),
                         )
@@ -198,7 +198,7 @@ impl Foxy {
 
     fn start_hash_evidence_retry(&mut self, state: std::sync::Arc<HashEvidenceState>) {
         if self.hash_evidence_retry_in_flight
-            || self.repository_sync_active()
+            || self.repository_check_or_sync_active()
             || self.is_direct_download_running()
         {
             return;

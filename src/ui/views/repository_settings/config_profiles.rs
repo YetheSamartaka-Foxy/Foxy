@@ -212,18 +212,29 @@ impl Foxy {
             let repo = &self.repository_view_state.repositories[repo_index];
             self.is_repository_db_wipe_pending(&repo.address)
         };
+        let busy_reason = self.repository_sync_or_check_busy_reason();
+        let h15_replaceable = self.current_sync_mode == Some(crate::core::api::SyncMode::QuickCheckOnly)
+            && self.syncing_repository == Some(repo_index);
+        let integrity_enabled = !wipe_pending && (busy_reason.is_none() || h15_replaceable);
+        let destructive_enabled = !wipe_pending && busy_reason.is_none();
+        let disabled_reason = busy_reason
+            .clone()
+            .unwrap_or_else(|| self.t("Repository database wipe in progress"));
         let accent_ink = contrast_text_on(color_primary_accent);
         let destructive_ink = contrast_text_on(color_action_destructive);
 
         if !self.repository_view_state.repositories[repo_index].is_local() {
             ui.horizontal(|ui| {
                 let w = ui.available_width() - 2.0 * pad_f32;
-                let recheck_integrity_btn = ui.add_sized(
-                    Vec2::new(w, 30.0),
-                    Button::new(RichText::new(tr("Recheck repository integrity")).color(accent_ink))
-                        .fill(color_primary_accent),
-                );
-                if recheck_integrity_btn.hovered() {
+                let recheck_integrity_btn = ui
+                    .add_enabled(
+                        integrity_enabled,
+                        Button::new(RichText::new(tr("Recheck repository integrity")).color(accent_ink))
+                            .fill(color_primary_accent)
+                            .min_size(Vec2::new(w, 30.0)),
+                    )
+                    .on_disabled_hover_text(disabled_reason.as_str());
+                if recheck_integrity_btn.hovered() && integrity_enabled {
                     ui.ctx().output_mut(Foxy::set_pointing_cursor_output);
                 }
                 if recheck_integrity_btn.clicked() {
@@ -234,13 +245,15 @@ impl Foxy {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let w = ui.available_width() - 2.0 * pad_f32;
-                let force_btn = ui.add_enabled(
-                    !wipe_pending,
-                    Button::new(RichText::new(tr("Force redownload repository")).color(accent_ink))
-                        .fill(color_primary_accent)
-                        .min_size(Vec2::new(w, 30.0)),
-                );
-                if force_btn.hovered() {
+                let force_btn = ui
+                    .add_enabled(
+                        destructive_enabled,
+                        Button::new(RichText::new(tr("Force redownload repository")).color(accent_ink))
+                            .fill(color_primary_accent)
+                            .min_size(Vec2::new(w, 30.0)),
+                    )
+                    .on_disabled_hover_text(disabled_reason.as_str());
+                if force_btn.hovered() && destructive_enabled {
                     ui.ctx().output_mut(Foxy::set_pointing_cursor_output);
                 }
                 if force_btn.clicked() {
@@ -251,15 +264,17 @@ impl Foxy {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let w = ui.available_width() - 2.0 * pad_f32;
-                let wipe_db_btn = ui.add_enabled(
-                    !wipe_pending,
-                    Button::new(
-                        RichText::new(tr("Wipe repository database entries")).color(destructive_ink),
+                let wipe_db_btn = ui
+                    .add_enabled(
+                        destructive_enabled,
+                        Button::new(
+                            RichText::new(tr("Wipe repository database entries")).color(destructive_ink),
+                        )
+                        .fill(color_action_destructive)
+                        .min_size(Vec2::new(w, 30.0)),
                     )
-                    .fill(color_action_destructive)
-                    .min_size(Vec2::new(w, 30.0)),
-                );
-                if wipe_db_btn.hovered() {
+                    .on_disabled_hover_text(disabled_reason.as_str());
+                if wipe_db_btn.hovered() && destructive_enabled {
                     ui.ctx().output_mut(Foxy::set_pointing_cursor_output);
                 }
                 if wipe_db_btn.clicked() {

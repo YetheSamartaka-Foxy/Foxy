@@ -229,9 +229,8 @@ impl Foxy {
             || !self.settings_view_state.periodic_remote_check_enabled
             || !self.startup_tasks_started
             || self.database_updates_blocked()
-            || self.repository_sync_active()
+            || self.repository_check_or_sync_active()
             || self.has_pending_hash_save()
-            || self.quick_scan_worker.is_some()
             || self.is_direct_download_running()
             || self.scheduler_active_run.is_some()
             || !self.startup_recheck_queue.is_empty()
@@ -611,8 +610,10 @@ impl Foxy {
                 payload.requested_repositories
             );
             if !eligible_repositories.is_empty() {
-                if self.syncing_repository.is_none()
+                if !self.repository_sync_active()
+                    && !self.is_direct_download_running()
                     && self.quick_scan_worker.is_none()
+                    && self.pending_link_target_sync.is_none()
                     && !self.retained_files_cleanup_in_flight
                     && self.pending_retained_file_removal.is_none()
                     && self.client_db_admission.allows()
@@ -702,23 +703,15 @@ impl Foxy {
             }
         }
 
-        if self.repository_sync_active()
+        if self.repository_check_or_sync_active()
+            || self.is_direct_download_running()
+            || self.pending_link_target_sync.is_some()
             || self.retained_files_cleanup_in_flight
             || self.pending_retained_file_removal.is_some()
         {
             if newly_added > 0 {
                 debug!(
-                    "Deferring {} quick-scan repositories because sync is active",
-                    newly_added
-                );
-            }
-            return;
-        }
-
-        if self.quick_scan_worker.is_some() {
-            if newly_added > 0 {
-                debug!(
-                    "Queued {} repositories for quick scan while worker is active",
+                    "Deferring {} quick-scan repositories because another check or sync is active",
                     newly_added
                 );
             }
@@ -782,10 +775,11 @@ impl Foxy {
     pub(in crate::ui::app) fn flush_deferred_quick_scans(&mut self) {
         if self.database_updates_blocked()
             || !self.client_db_admission.allows()
-            || self.repository_sync_active()
+            || self.repository_check_or_sync_active()
+            || self.is_direct_download_running()
+            || self.pending_link_target_sync.is_some()
             || self.retained_files_cleanup_in_flight
             || self.pending_retained_file_removal.is_some()
-            || self.quick_scan_worker.is_some()
         {
             return;
         }
@@ -878,10 +872,10 @@ impl Foxy {
         }
     }
 
-    pub fn poll_quick_scan_results(&mut self) {
+    fn drain_quick_scan_results(&mut self) {
         while let Ok(result) = self.quick_scan_rx.try_recv() {
             self.clear_quick_scan_instance_active(&result.repo_url, &result.local_path);
-            if self.syncing_repository.is_some() {
+            if self.repository_sync_active() {
                 let deferred_repo_url = result.repo_url;
                 self.pending_quick_scan_urls
                     .insert(deferred_repo_url.clone());
@@ -970,6 +964,10 @@ impl Foxy {
 
             self.needs_repaint = true;
         }
+    }
+
+    pub fn poll_quick_scan_results(&mut self) {
+        self.drain_quick_scan_results();
 
         let quick_scan_finished = match self.quick_scan_worker.as_ref() {
             Some(handle) => handle.is_finished(),
@@ -981,6 +979,8 @@ impl Foxy {
                 &mut self.quick_scan_worker,
                 "Quick scan worker failed.",
             );
+            // Drain results sent between the first poll pass and worker thread exit.
+            self.drain_quick_scan_results();
             if !self.active_quick_scan_instance_keys.is_empty() {
                 self.active_quick_scan_instance_keys.clear();
                 self.quick_scan_progress_by_instance.clear();
@@ -1201,8 +1201,10 @@ impl Foxy {
     }
 
     fn dispatch_fs_watch_quick_scan(&mut self, repo_urls: Vec<String>) {
-        if self.syncing_repository.is_some() {
-            if self.current_sync_mode == Some(SyncMode::Download) {
+        if self.repository_sync_active() || self.is_direct_download_running() {
+            if self.current_sync_mode == Some(SyncMode::Download)
+                || self.is_direct_download_running()
+            {
                 debug!(
                     "Ignoring filesystem-triggered quick scan for {} repositories during download",
                     repo_urls.len()
@@ -1293,9 +1295,10 @@ impl Foxy {
             || self.database_updates_blocked()
             || self.hash_evidence_retry_in_flight
             || self.has_pending_hash_save()
-            || self.syncing_repository.is_some()
-            || self.current_sync_mode.is_some()
-            || self.quick_scan_worker.is_some()
+            || self.repository_check_or_sync_active()
+            || self.is_direct_download_running()
+            || self.pending_download_retry.is_some()
+            || self.pending_link_target_sync.is_some()
             || self.retained_files_cleanup_in_flight
             || self.pending_retained_file_removal.is_some()
         {
@@ -1502,7 +1505,7 @@ impl Foxy {
             return;
         }
         if api::startup_probe_retry_is_blocked(
-            self.repository_sync_active(),
+            self.repository_check_or_sync_active(),
             self.is_direct_download_running(),
             self.quick_scan_worker.is_some() || !self.pending_quick_scan_urls.is_empty(),
             !self.startup_recheck_queue.is_empty(),
@@ -1689,5 +1692,71 @@ mod tests {
         assert_eq!(fs_watch_scan_urls, HashSet::from([fs_repo.clone()]));
         assert_eq!(prevalidated_out, HashSet::from([sibling_a.clone()]));
         assert_eq!(force_fresh_out, HashSet::from([sibling_a, fs_repo]));
+    }
+
+    #[test]
+    fn process_startup_rechecks_waits_for_startup_planning_workers() {
+        let mut app = Foxy::new_headless(&eframe::egui::Context::default());
+        app.repository_view_state.repositories = vec![Repository {
+            name: "RepoAlpha".to_string(),
+            address: "https://repo.example.invalid/RepoAlpha/".to_string(),
+            path: "R:/Mods/RepoAlpha".to_string(),
+            ..Repository::default()
+        }];
+        app.startup_recheck_queue.push_back((
+            "https://repo.example.invalid/RepoAlpha/".to_string(),
+            "R:/Mods/RepoAlpha".to_string(),
+            SyncMode::RemoteRefreshOnly,
+        ));
+
+        let (release, worker) = {
+            let (tx, rx) = std::sync::mpsc::channel::<()>();
+            let handle = std::thread::spawn(move || {
+                let _ = rx.recv();
+            });
+            (tx, handle)
+        };
+        app.startup_quick_scan_filter_worker = Some(worker);
+
+        app.process_startup_rechecks();
+        assert_eq!(app.startup_recheck_queue.len(), 1);
+        assert!(app.syncing_repository.is_none());
+        assert!(app.backend_worker.is_none());
+
+        drop(release);
+        if let Some(worker) = app.startup_quick_scan_filter_worker.take() {
+            worker.join().expect("parked filter worker");
+        }
+    }
+
+    #[test]
+    fn poll_quick_scan_results_drains_results_sent_right_before_worker_exit() {
+        let mut app = Foxy::new_headless(&eframe::egui::Context::default());
+        app.repository_view_state.repositories = vec![Repository {
+            name: "RepoAlpha".to_string(),
+            address: "https://repo.example.invalid/RepoAlpha/".to_string(),
+            path: "R:/Mods/RepoAlpha".to_string(),
+            ..Repository::default()
+        }];
+        let tx = app.quick_scan_tx.clone();
+        let worker = std::thread::spawn(move || {
+            let _ = tx.send(api::QuickScanResult {
+                repo_url: "https://repo.example.invalid/RepoAlpha/".to_string(),
+                local_path: "R:/Mods/RepoAlpha".to_string(),
+                mods: Vec::new(),
+                skipped: false,
+            });
+        });
+        while !worker.is_finished() {
+            std::thread::yield_now();
+        }
+        app.quick_scan_worker = Some(worker);
+
+        app.poll_quick_scan_results();
+        assert!(app.quick_scan_worker.is_none());
+        assert_eq!(
+            app.repo_state_for_repository(&app.repository_view_state.repositories[0]),
+            RepoState::Synced
+        );
     }
 }

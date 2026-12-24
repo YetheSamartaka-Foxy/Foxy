@@ -180,7 +180,8 @@ impl Foxy {
             return;
         }
         if remaining > 0
-            || self.repository_sync_active()
+            || self.repository_check_or_sync_active()
+            || !self.startup_recheck_queue.is_empty()
             || self.is_direct_download_running()
             || self
                 .backend_worker

@@ -134,6 +134,7 @@ impl Foxy {
                     let status_banner = self
                         .active_repository_check_banner(selected_idx)
                         .or_else(|| self.active_quick_scan_banner(selected_idx))
+                        .or_else(|| self.active_startup_check_banner(selected_idx))
                         .or_else(|| self.active_repository_db_wipe_banner(selected_idx))
                         .or_else(|| self.active_database_maintenance_banner());
                     let completed_check_banner = self
@@ -160,6 +161,7 @@ impl Foxy {
                     {
                         let profile_combo_tooltip = self.t("Select a launch profile for this repository. Profiles store addon selections, parameters, and DLC toggles.");
                         let arma3_profile_combo_tooltip = self.t("Select which Arma 3 profile to use when launching. Controls character name, settings, and keybinds.");
+                        let check_busy_reason = self.repository_sync_or_check_busy_reason();
                         let repo = &mut self.repository_view_state.repositories[selected_idx];
                         let mut hf =
                             egui::containers::Frame::side_top_panel(&ui.ctx().global_style());
@@ -404,10 +406,8 @@ impl Foxy {
                                     }
 
                                     if !is_local {
-                                        let is_syncing_anything = self.syncing_repository.is_some();
-                                        let recheck_disabled = is_syncing_anything;
-                                        let quick_check_disabled =
-                                            self.current_sync_mode == Some(SyncMode::QuickCheckOnly);
+                                        let recheck_disabled = check_busy_reason.is_some();
+                                        let quick_check_disabled = check_busy_reason.is_some();
 
                                         let recheck_button = Self::repository_toolbar_icon_button(
                                             ui,
@@ -415,7 +415,7 @@ impl Foxy {
                                             toolbar_icon_size,
                                             tr("Remote data recheck.\nIt checks for possible pending changes from a remote host and local changes to it.").as_str(),
                                             !recheck_disabled,
-                                            None,
+                                            check_busy_reason.as_deref(),
                                         );
                                         if recheck_button.hovered() && !recheck_disabled {
                                             ui.ctx().output_mut(|o| {
@@ -444,7 +444,7 @@ impl Foxy {
                                                 toolbar_icon_size,
                                                 tr("Quick local check.\nA lightweight change detector; it does not read every file. Use Integrity recheck for a full verification.").as_str(),
                                                 !quick_check_disabled,
-                                                None,
+                                                check_busy_reason.as_deref(),
                                             );
                                         if quick_check_button.hovered()
                                             && !quick_check_disabled

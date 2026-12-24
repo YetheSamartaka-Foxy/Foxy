@@ -1738,14 +1738,10 @@ impl Foxy {
                         cancel = true;
                     }
 
-                    let confirm_btn = ui.add_enabled(
-                        selected_count > 0 && self.syncing_repository.is_none(),
-                        Button::new(self.t("Confirm")),
-                    );
-                    if confirm_btn.hovered()
-                        && selected_count > 0
-                        && self.syncing_repository.is_none()
-                    {
+                    let can_confirm = selected_count > 0
+                        && self.repository_sync_or_check_busy_reason().is_none();
+                    let confirm_btn = ui.add_enabled(can_confirm, Button::new(self.t("Confirm")));
+                    if confirm_btn.hovered() && can_confirm {
                         ui.ctx().output_mut(Foxy::set_pointing_cursor_output);
                     }
                     if confirm_btn.clicked() {

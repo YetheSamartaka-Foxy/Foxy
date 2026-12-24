@@ -105,13 +105,39 @@ impl Foxy {
             return;
         }
         let benchmark_arm = self.benchmark_armed.take();
+        self.poll_finished_backend_worker();
         if self.syncing_repository.is_some() {
             warn!("Sync request ignored: another repository sync is already in progress");
             return;
         }
         // Keep a deleted repository's cancelled worker progress channel until the worker reports, or a replacement could orphan it.
-        if self.current_sync_mode.is_some() {
+        if self.current_sync_mode.is_some()
+            || self
+                .backend_worker
+                .as_ref()
+                .is_some_and(|handle| !handle.is_finished())
+            || self.database_wipe_in_flight
+        {
             warn!("Sync request ignored: the previous sync worker is still winding down");
+            return;
+        }
+        if self.background_check_active() {
+            warn!("Sync request ignored: an automatic repository check is already in progress");
+            if !self.dispatching_background_sync {
+                let message = if self.quick_scan_worker.is_some()
+                    || !self.active_quick_scan_instance_keys.is_empty()
+                {
+                    self.t("Quick local check in progress")
+                } else {
+                    self.t("Operation in progress")
+                };
+                self.show_error_toast(message);
+            }
+            return;
+        }
+        if !self.dispatching_background_sync && !self.startup_recheck_queue.is_empty() {
+            warn!("Sync request ignored: queued startup repository checks are still running");
+            self.show_error_toast(self.t("Operation in progress"));
             return;
         }
         if self.is_direct_download_running() {
@@ -499,8 +525,8 @@ impl Foxy {
         let Some((address, path)) = self.integrity_recheck_after_settlement.clone() else {
             return;
         };
-        if self.repository_sync_active()
-            || self.quick_scan_worker.is_some()
+        if self.repository_check_or_sync_active()
+            || !self.startup_recheck_queue.is_empty()
             || self.retained_files_cleanup_in_flight
             || self.pending_retained_file_removal.is_some()
         {
@@ -565,8 +591,11 @@ impl Foxy {
         if self.block_database_update_request() {
             return false;
         }
-        if self.repository_sync_active() || self.is_direct_download_running() {
-            warn!("Standalone addon download ignored: sync worker is currently active");
+        if self.repository_check_or_sync_active()
+            || !self.startup_recheck_queue.is_empty()
+            || self.is_direct_download_running()
+        {
+            warn!("Standalone addon download ignored: sync or background check worker is currently active");
             return false;
         }
 
@@ -651,8 +680,11 @@ impl Foxy {
         if self.block_database_update_request() {
             return;
         }
-        if self.repository_sync_active() || self.is_direct_download_running() {
-            warn!("Force redownload ignored: sync worker is currently active");
+        if self.repository_check_or_sync_active()
+            || !self.startup_recheck_queue.is_empty()
+            || self.is_direct_download_running()
+        {
+            warn!("Force redownload ignored: sync or background check worker is currently active");
             return;
         }
 
@@ -761,8 +793,9 @@ impl Foxy {
             return false;
         }
 
-        // Wait for blocking sync, direct-download, or hash-recalculation work before recalculating addon hashes.
-        if self.repository_sync_active()
+        // Wait for blocking sync, background-check, direct-download, or hash-recalculation work before recalculating addon hashes.
+        if self.repository_check_or_sync_active()
+            || !self.startup_recheck_queue.is_empty()
             || self.is_direct_download_running()
             || self.addon_hash_recalc_in_flight
         {
@@ -913,8 +946,11 @@ impl Foxy {
         if self.block_database_update_request() {
             return false;
         }
-        if self.repository_sync_active() || self.is_direct_download_running() {
-            warn!("Addon force redownload ignored: sync worker is currently active");
+        if self.repository_check_or_sync_active()
+            || !self.startup_recheck_queue.is_empty()
+            || self.is_direct_download_running()
+        {
+            warn!("Addon force redownload ignored: sync or background check worker is currently active");
             return false;
         }
 
@@ -1118,8 +1154,9 @@ impl Foxy {
             return;
         };
 
-        // Do not remove the folder if a pending wipe will refuse the follow-up download.
-        if self.repository_sync_active()
+        // Do not remove the folder if a pending wipe or active check will refuse the follow-up download.
+        if self.repository_check_or_sync_active()
+            || !self.startup_recheck_queue.is_empty()
             || self.is_direct_download_running()
             || self.is_repository_db_wipe_pending(&repo_address)
             || self.close_requested_at.is_some()
@@ -1205,5 +1242,113 @@ mod tests {
             SyncMode::RecheckIntegrity,
             false
         ));
+    }
+
+    fn app_with_configured_repo() -> Foxy {
+        let mut app = Foxy::new_headless(&eframe::egui::Context::default());
+        app.repository_view_state.repositories = vec![Repository {
+            name: "RepoAlpha".to_string(),
+            address: "https://repo.example.invalid/RepoAlpha/".to_string(),
+            path: "R:/Mods/RepoAlpha".to_string(),
+            addons: vec![("@mod_01".to_string(), true)],
+            ..Repository::default()
+        }];
+        app
+    }
+
+    fn parked_worker() -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<()>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let _ = rx.recv();
+        });
+        (tx, handle)
+    }
+
+    #[test]
+    fn manual_checks_and_actions_are_blocked_while_autostart_quick_scan_runs() {
+        let mut app = app_with_configured_repo();
+        let (release, worker) = parked_worker();
+        app.quick_scan_worker = Some(worker);
+
+        assert!(app.background_check_active());
+        assert!(app.repository_check_or_sync_active());
+        assert_eq!(
+            app.repository_sync_or_check_busy_reason().as_deref(),
+            Some("Quick local check in progress")
+        );
+
+        app.start_core_sync(0, SyncMode::QuickCheckOnly);
+        app.start_remote_recheck_with_plan(0);
+        app.start_core_sync(0, SyncMode::RecheckIntegrity);
+        app.force_redownload_repository(0);
+        assert!(!app.standalone_download_addon(0, "@mod_01"));
+        assert!(!app.force_redownload_addon(0, "@mod_01", None));
+
+        assert!(app.syncing_repository.is_none());
+        assert!(app.current_sync_mode.is_none());
+        assert!(app.backend_worker.is_none());
+        assert!(app.pending_integrity_recheck_prompt.is_none());
+
+        assert!(app.recalculate_addon_hashes(0, "@mod_01"));
+        assert!(!app.addon_hash_recalc_in_flight);
+        assert_eq!(app.addon_hash_recalc_queue.len(), 1);
+
+        drop(release);
+        if let Some(worker) = app.quick_scan_worker.take() {
+            worker.join().expect("parked quick scan worker");
+        }
+    }
+
+    #[test]
+    fn manual_checks_are_blocked_while_startup_planning_or_queue_is_active() {
+        let mut app = app_with_configured_repo();
+        let (release, worker) = parked_worker();
+        app.startup_quick_scan_filter_worker = Some(worker);
+
+        assert!(app.startup_check_planning_active());
+        assert!(app.background_check_active());
+        assert_eq!(
+            app.repository_sync_or_check_busy_reason().as_deref(),
+            Some("Operation in progress")
+        );
+
+        app.start_remote_recheck_with_plan(0);
+        assert!(app.syncing_repository.is_none());
+        assert!(app.backend_worker.is_none());
+
+        drop(release);
+        if let Some(worker) = app.startup_quick_scan_filter_worker.take() {
+            worker.join().expect("parked filter worker");
+        }
+
+        app.startup_recheck_queue.push_back((
+            "https://repo.example.invalid/RepoAlpha/".to_string(),
+            "R:/Mods/RepoAlpha".to_string(),
+            SyncMode::RemoteRefreshOnly,
+        ));
+        assert_eq!(
+            app.repository_sync_or_check_busy_reason().as_deref(),
+            Some("Operation in progress")
+        );
+        app.start_core_sync(0, SyncMode::QuickCheckOnly);
+        assert!(app.syncing_repository.is_none());
+        assert!(app.backend_worker.is_none());
+    }
+
+    #[test]
+    fn manual_checks_wait_while_previous_backend_worker_winds_down() {
+        let mut app = app_with_configured_repo();
+        let (release, worker) = parked_worker();
+        app.backend_worker = Some(worker);
+
+        assert!(app.repository_sync_active());
+        app.start_core_sync(0, SyncMode::QuickCheckOnly);
+        assert!(app.syncing_repository.is_none());
+        assert!(app.current_sync_mode.is_none());
+
+        drop(release);
+        if let Some(worker) = app.backend_worker.take() {
+            worker.join().expect("parked backend worker");
+        }
     }
 }

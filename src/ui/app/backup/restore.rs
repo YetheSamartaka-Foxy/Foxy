@@ -108,7 +108,8 @@ impl Foxy {
             self.needs_repaint = true;
             return true;
         }
-        if self.repository_sync_active()
+        if self.repository_check_or_sync_active()
+            || !self.startup_recheck_queue.is_empty()
             || self.is_direct_download_running()
             || self.has_addon_backup_task_running()
             || self.backup_cleanup_in_flight

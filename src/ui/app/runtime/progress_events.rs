@@ -49,6 +49,62 @@ impl Foxy {
                 .is_some_and(|handle| !handle.is_finished())
     }
 
+    pub(crate) fn startup_check_planning_active(&self) -> bool {
+        self.startup_quick_scan_filter_worker.is_some()
+            || self.startup_quick_scan_filter_rx.is_some()
+            || self.startup_pending_restore_worker.is_some()
+            || self.startup_pending_restore_rx.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_startup_quick_scan_filter_worker_for_test(
+        &mut self,
+        handle: std::thread::JoinHandle<()>,
+    ) {
+        self.startup_quick_scan_filter_worker = Some(handle);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn join_startup_quick_scan_filter_worker_for_test(&mut self) {
+        if let Some(worker) = self.startup_quick_scan_filter_worker.take() {
+            worker.join().expect("startup filter worker");
+        }
+    }
+
+    pub(crate) fn background_check_active(&self) -> bool {
+        self.quick_scan_worker.is_some()
+            || !self.active_quick_scan_instance_keys.is_empty()
+            || self.startup_check_planning_active()
+            || self.startup_probe_retry_worker.is_some()
+            || self.startup_probe_retry_rx.is_some()
+    }
+
+    pub(crate) fn repository_check_or_sync_active(&self) -> bool {
+        self.repository_sync_active() || self.background_check_active()
+    }
+
+    pub(crate) fn repository_sync_or_check_busy_reason(&self) -> Option<String> {
+        if let Some(repo) = self
+            .syncing_repository
+            .and_then(|idx| self.repository_view_state.repositories.get(idx))
+        {
+            return Some(self.t_fmt(
+                "Operation in progress: {repo}",
+                &[("repo", repo.name.clone())],
+            ));
+        }
+        if self.quick_scan_worker.is_some() || !self.active_quick_scan_instance_keys.is_empty() {
+            return Some(self.t("Quick local check in progress"));
+        }
+        if self.repository_check_or_sync_active()
+            || !self.startup_recheck_queue.is_empty()
+            || self.is_direct_download_running()
+        {
+            return Some(self.t("Operation in progress"));
+        }
+        None
+    }
+
     pub(in crate::ui::app) fn poll_finished_backend_worker(&mut self) {
         let Some(handle) = self.backend_worker.as_ref() else {
             return;
@@ -1221,19 +1277,6 @@ impl Foxy {
                                         &repo_path,
                                     );
                                 }
-                                // A completed download already synced the repository; another recheck would erase its visible summary.
-                                let queue_len = self.startup_recheck_queue.len();
-                                let completed_path = Self::repo_instance_path_key(&repo_path);
-                                self.startup_recheck_queue.retain(|(address, path, _)| {
-                                    Self::normalize_repo_url(address) != normalized_url
-                                        || Self::repo_instance_path_key(path) != completed_path
-                                });
-                                if self.startup_recheck_queue.len() != queue_len {
-                                    info!(
-                                        "Dropped queued startup recheck for {} after successful download",
-                                        normalized_url
-                                    );
-                                }
                             }
                             if unfinished_removals == 0 {
                                 self.clear_cached_pending_update(idx);
@@ -1257,14 +1300,36 @@ impl Foxy {
                     self.backend_progress_rx = None;
                     if finished_successfully {
                         if let Some(idx) = last_repo
-                            && let Some(repo_address) = self
+                            && let Some((repo_address, repo_path)) = self
                                 .repository_view_state
                                 .repositories
                                 .get(idx)
-                                .map(|repo| repo.address.clone())
+                                .map(|repo| (repo.address.clone(), repo.path.clone()))
                         {
-                            self.repo_db_reset_pending_recheck
-                                .remove(&Self::normalize_repo_url(&repo_address));
+                            let normalized_url = Self::normalize_repo_url(&repo_address);
+                            self.repo_db_reset_pending_recheck.remove(&normalized_url);
+                            if matches!(
+                                last_mode,
+                                Some(
+                                    SyncMode::Download
+                                        | SyncMode::RemoteRefreshOnly
+                                        | SyncMode::RecheckOnly
+                                )
+                            ) {
+                                // A completed remote check or download already covers queued startup rechecks for this instance.
+                                let queue_len = self.startup_recheck_queue.len();
+                                let completed_path = Self::repo_instance_path_key(&repo_path);
+                                self.startup_recheck_queue.retain(|(address, path, _)| {
+                                    Self::normalize_repo_url(address) != normalized_url
+                                        || Self::repo_instance_path_key(path) != completed_path
+                                });
+                                if self.startup_recheck_queue.len() != queue_len {
+                                    info!(
+                                        "Dropped queued startup recheck for {} after successful {:?}",
+                                        normalized_url, last_mode
+                                    );
+                                }
+                            }
                         }
 
                         self.maybe_auto_fill_app_update_url_from_metadata();
@@ -1570,5 +1635,44 @@ mod tests {
         assert!(Foxy::should_record_progress_event(
             &crate::core::api::ProgressEvent::Finished
         ));
+    }
+
+    #[test]
+    fn completed_remote_recheck_drops_matching_instance_from_startup_queue_only() {
+        let mut app = Foxy::new_headless(&eframe::egui::Context::default());
+        app.repository_view_state.repositories = vec![
+            crate::ui::types::Repository {
+                name: "RepoAlpha".to_string(),
+                address: "https://repo.example.invalid/pack/".to_string(),
+                path: "R:/Mods/PackA".to_string(),
+                ..Default::default()
+            },
+            crate::ui::types::Repository {
+                name: "RepoAlphaCopy".to_string(),
+                address: "https://repo.example.invalid/pack/".to_string(),
+                path: "R:/Mods/PackB".to_string(),
+                ..Default::default()
+            },
+        ];
+        app.startup_recheck_queue.push_back((
+            "https://repo.example.invalid/pack/".to_string(),
+            "R:/Mods/PackA".to_string(),
+            crate::core::api::SyncMode::RemoteRefreshOnly,
+        ));
+        app.startup_recheck_queue.push_back((
+            "https://repo.example.invalid/pack/".to_string(),
+            "R:/Mods/PackB".to_string(),
+            crate::core::api::SyncMode::RemoteRefreshOnly,
+        ));
+
+        let (tx, rx) = tokio::sync::broadcast::channel(8);
+        app.backend_progress_rx = Some(rx);
+        app.syncing_repository = Some(0);
+        app.current_sync_mode = Some(crate::core::api::SyncMode::RemoteRefreshOnly);
+        tx.send(crate::core::api::ProgressEvent::Finished).unwrap();
+
+        app.poll_backend_progress();
+        assert_eq!(app.startup_recheck_queue.len(), 1);
+        assert_eq!(app.startup_recheck_queue[0].1, "R:/Mods/PackB");
     }
 }

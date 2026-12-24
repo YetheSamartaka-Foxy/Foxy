@@ -38,6 +38,10 @@ impl StartupSyncTracker {
             settled: false,
         }
     }
+
+    pub(crate) fn elapsed(&self) -> Duration {
+        self.dispatched_at.elapsed()
+    }
 }
 
 fn secs(value: Duration) -> String {
@@ -79,6 +83,13 @@ impl Foxy {
         if let Some(tracker) = self.startup_sync.as_mut() {
             tracker.rechecks_queued = tracker.rechecks_queued.saturating_add(queued);
         }
+    }
+
+    pub(crate) fn startup_check_elapsed(&self) -> Duration {
+        self.startup_sync
+            .as_ref()
+            .map(StartupSyncTracker::elapsed)
+            .unwrap_or_default()
     }
 
     /// Keep the app busy between first paint and startup-work dispatch so an early harness connection cannot measure an idle app.

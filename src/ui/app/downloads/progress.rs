@@ -65,9 +65,9 @@ impl Foxy {
             self.direct_download_error = Some(self.t("Another download is already running"));
             return false;
         }
-        if self.repository_sync_active() {
+        if self.repository_check_or_sync_active() || !self.startup_recheck_queue.is_empty() {
             self.direct_download_error = Some(self.t("Another download is already running"));
-            warn!("Direct download ignored: repository sync is currently active");
+            warn!("Direct download ignored: repository sync or automatic check is currently active");
             return false;
         }
         if self.has_pending_hash_save() {

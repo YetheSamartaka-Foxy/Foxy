@@ -238,6 +238,34 @@ impl Foxy {
         })
     }
 
+    pub(super) fn active_startup_check_banner(
+        &self,
+        repo_index: usize,
+    ) -> Option<RepositoryCheckStatusBanner> {
+        let repo = self.repository_view_state.repositories.get(repo_index)?;
+        if repo.is_local() {
+            return None;
+        }
+        if !self.startup_check_planning_active()
+            || (!self.repo_auto_quick_scan_on_launch(repo)
+                && !self.repo_auto_recheck_on_launch(repo))
+        {
+            return None;
+        }
+
+        let elapsed = self.startup_check_elapsed();
+        Some(RepositoryCheckStatusBanner {
+            title: self.t("Quick local check in progress"),
+            detail: self.t("Starting quick local check"),
+            hint: self.repository_check_cycle_message(SyncMode::QuickCheckOnly, elapsed),
+            progress: None,
+            elapsed_seconds: elapsed.as_secs(),
+            cancellable: false,
+            glyph: ActivityGlyph::Radar,
+            verification: true,
+        })
+    }
+
     pub(super) fn active_database_maintenance_banner(&self) -> Option<RepositoryCheckStatusBanner> {
         let elapsed = crate::core::tasks::db_turso::db_startup_compaction_elapsed()?;
         Some(RepositoryCheckStatusBanner {
@@ -862,5 +890,43 @@ mod hash_eta_tests {
         assert_eq!(quick_scan_progress(&state), Some(0.75));
         state.hash_part_counter = Some((0, 0));
         assert_eq!(quick_scan_progress(&state), None);
+    }
+
+    #[test]
+    fn startup_check_banner_tracks_active_startup_planning_for_remote_repos() {
+        let mut app = Foxy::new_headless(&eframe::egui::Context::default());
+        app.settings_view_state.auto_quick_scan_on_launch = true;
+        app.repository_view_state.repositories = vec![
+            crate::ui::types::Repository {
+                name: "RepoAlpha".to_string(),
+                address: "https://repo.example.invalid/RepoAlpha/".to_string(),
+                path: "R:/Mods/RepoAlpha".to_string(),
+                ..Default::default()
+            },
+            crate::ui::types::Repository {
+                name: "LocalOnly".to_string(),
+                address: String::new(),
+                path: "R:/Mods/LocalOnly".to_string(),
+                ..Default::default()
+            },
+        ];
+
+        assert!(app.active_startup_check_banner(0).is_none());
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        app.quick_scan_worker = None;
+        app.set_startup_quick_scan_filter_worker_for_test(std::thread::spawn(move || {
+            let _ = rx.recv();
+        }));
+
+        let banner = app
+            .active_startup_check_banner(0)
+            .expect("remote repo banner during startup planning");
+        assert_eq!(banner.title, "Quick local check in progress");
+        assert!(!banner.cancellable);
+        assert!(app.active_startup_check_banner(1).is_none());
+
+        drop(tx);
+        app.join_startup_quick_scan_filter_worker_for_test();
+        assert!(app.active_startup_check_banner(0).is_none());
     }
 }

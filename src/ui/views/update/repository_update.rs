@@ -692,6 +692,7 @@ impl Foxy {
                     false
                 } else {
                     (downloading && !download_finished_for_selected)
+                        || self.repository_sync_or_check_busy_reason().is_some()
                         || pending_mod_count == 0
                         || selected.is_none()
                 };

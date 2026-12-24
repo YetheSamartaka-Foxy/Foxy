@@ -402,6 +402,10 @@ impl Foxy {
             Some("client database access is paused")
         } else if self.repository_sync_active() {
             Some("the running check or update")
+        } else if self.background_check_active() {
+            Some("the running automatic check")
+        } else if !self.startup_recheck_queue.is_empty() {
+            Some("the queued startup checks")
         } else if self.is_direct_download_running() {
             Some("the running direct download")
         } else if !self.pending_repository_db_wipes.is_empty() {
@@ -573,9 +577,10 @@ impl Foxy {
         if !self.client_db_admission.allows() {
             return;
         }
-        // Wait while any sync/download is in flight (ours, or a manual one).
+        // Wait while any sync/download or automatic check is in flight (ours, or a manual one).
         if self.pending_download_retry.is_some()
-            || self.repository_sync_active()
+            || self.repository_check_or_sync_active()
+            || !self.startup_recheck_queue.is_empty()
             || self.is_direct_download_running()
         {
             return;

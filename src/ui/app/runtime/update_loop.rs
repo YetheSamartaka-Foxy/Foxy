@@ -88,7 +88,7 @@ impl Foxy {
             return;
         };
         if !prompt.restart_requested
-            || self.repository_sync_active()
+            || self.repository_check_or_sync_active()
             || self.current_sync_mode.is_some()
             || self
                 .backend_worker
@@ -253,8 +253,7 @@ impl Foxy {
 
         if self.settings_view_state.periodic_remote_check_enabled
             && self.startup_tasks_started
-            && !self.repository_sync_active()
-            && self.quick_scan_worker.is_none()
+            && !self.repository_check_or_sync_active()
             && !self.is_direct_download_running()
             && self.scheduler_active_run.is_none()
             && self.startup_recheck_queue.is_empty()
@@ -323,6 +322,9 @@ impl Foxy {
             || self.backup_inventory_refresh_in_progress
             || self.backup_cleanup_in_flight
             || self.backend_worker.is_some()
+            || self.background_check_active()
+            || !self.pending_quick_scan_urls.is_empty()
+            || !self.startup_recheck_queue.is_empty()
         {
             Self::merge_repaint_interval(&mut interval, PERSISTENCE_REPAINT_INTERVAL);
         }

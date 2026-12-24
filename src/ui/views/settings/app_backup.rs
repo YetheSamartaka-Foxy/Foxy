@@ -201,7 +201,8 @@ impl Foxy {
                 .default_width(500.0)
                 .default_height(250.0)
                 .show(ui.ctx(), |ui| {
-                    let sync_active = self.repository_sync_active();
+                    let sync_active = self.repository_check_or_sync_active()
+                        || !self.startup_recheck_queue.is_empty();
                     ui.vertical_centered(|ui| {
                         ui.label(tr("Are you sure you want to completely wipe the database?"));
                         ui.label(tr("This will clear all cached repository data."));

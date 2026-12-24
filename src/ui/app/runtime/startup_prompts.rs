@@ -15,8 +15,9 @@ impl Foxy {
             return;
         };
 
-        // Do not wipe tables while a sync may still be writing them.
-        let sync_active = self.repository_sync_active();
+        // Do not wipe tables while a sync or automatic check may still be writing them.
+        let sync_active = self.repository_check_or_sync_active()
+            || !self.startup_recheck_queue.is_empty();
         let mut wipe_clicked = false;
         let mut dismiss_clicked = false;
         let mut cancel_clicked = false;
