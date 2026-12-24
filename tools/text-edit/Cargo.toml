@@ -1,0 +1,12 @@
+[package]
+name = "text-edit"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+publish = false
+description = "Standalone UTF-8-safe batch exact-text replacement helper"
+
+[workspace]
+
+[dependencies]
+toml = "1.2.3"

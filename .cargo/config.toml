@@ -1,4 +1,5 @@
 [alias]
 agent-check = "run --quiet --locked --manifest-path tools/agent-check/Cargo.toml --"
+text-edit = "run --quiet --locked --manifest-path tools/text-edit/Cargo.toml --"
 # Build a release-optimized pre-release whose version and logs include the source commit.
 prerelease = "build --release --features prerelease -p Foxy"
