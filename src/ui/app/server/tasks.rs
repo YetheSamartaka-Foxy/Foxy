@@ -58,6 +58,19 @@ pub(crate) struct ServerTaskResult {
 }
 
 pub(crate) enum ServerTaskAction {
+    LoadDeployStatus(ServerInstanceId),
+    PlanServerDeploy(ServerInstanceId),
+    ApplyServerDeploy {
+        plan: Box<crate::core::server::ServerDeployPlan>,
+        start: bool,
+        progress: crate::core::server::ServerDeployProgress,
+    },
+    StartServer(ServerInstanceId),
+    RestartServer {
+        id: ServerInstanceId,
+        expected_run_generation: u64,
+        timeout_ms: u32,
+    },
     PlanServiceExport,
     WriteServiceExport {
         plan: crate::core::server::ServiceExportPlan,
@@ -370,6 +383,12 @@ pub(crate) enum ServerTaskAction {
 }
 
 pub(crate) enum ServerTaskOutput {
+    DeployStatus(crate::core::server::ServerDeployStatus),
+    ServerDeployPlan(Box<crate::core::server::ServerDeployPlan>),
+    ServerDeployFinished {
+        instance_id: ServerInstanceId,
+        result: Box<super::deploy::ServerDeployResult>,
+    },
     ServiceExportPlan(Box<crate::core::server::ServiceExportPlan>),
     ServiceExportWritten,
     ServerKeys(Box<crate::core::server::ServerKeyReview>),
@@ -491,6 +510,7 @@ pub(crate) enum ServerTaskOutput {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ServerTaskKind {
+    Deploy,
     Keys,
     Mission,
     Lifecycle,
@@ -539,6 +559,10 @@ pub(crate) fn execute(
         &action,
         ServerTaskAction::ApplyNativeActivation(_)
             | ServerTaskAction::ResolveNativeActivation(_)
+            | ServerTaskAction::LoadDeployStatus(_)
+            | ServerTaskAction::ApplyServerDeploy { .. }
+            | ServerTaskAction::StartServer(_)
+            | ServerTaskAction::RestartServer { .. }
             | ServerTaskAction::PlanInstanceStart(_)
             | ServerTaskAction::InspectInstanceRuntime(_)
             | ServerTaskAction::PollInstanceMonitoring(_)
@@ -601,6 +625,54 @@ pub(crate) fn execute(
         }
     }
     let output = match action {
+        ServerTaskAction::LoadDeployStatus(id) => {
+            ServerTaskOutput::DeployStatus(store.server_deploy_status(&id)?)
+        }
+        ServerTaskAction::PlanServerDeploy(id) => ServerTaskOutput::ServerDeployPlan(Box::new(
+            store.plan_server_deploy(&id, &stage_control)?,
+        )),
+        ServerTaskAction::ApplyServerDeploy {
+            plan,
+            start,
+            progress,
+        } => {
+            let owner = retained_owner(&store, &scope)?;
+            ServerTaskOutput::ServerDeployFinished {
+                instance_id: plan.instance_id.clone(),
+                result: Box::new(crate::core::server::deploy_server(
+                    &store,
+                    &owner,
+                    *plan,
+                    start,
+                    &progress,
+                    &stage_control,
+                )),
+            }
+        }
+        ServerTaskAction::StartServer(id) => {
+            let owner = retained_owner(&store, &scope)?;
+            ServerTaskOutput::InstanceRuntimeOutcome(crate::core::server::start_server(
+                &store,
+                &owner,
+                &id,
+                &stage_control,
+            )?)
+        }
+        ServerTaskAction::RestartServer {
+            id,
+            expected_run_generation,
+            timeout_ms,
+        } => {
+            let owner = retained_owner(&store, &scope)?;
+            ServerTaskOutput::InstanceRuntimeOutcome(crate::core::server::restart_server(
+                &store,
+                &owner,
+                &id,
+                expected_run_generation,
+                timeout_ms,
+                &stage_control,
+            )?)
+        }
         ServerTaskAction::ReviewServerKeys {
             id,
             stage_id,
@@ -1691,12 +1763,10 @@ fn maintenance_request(
     maintenance_output(store, id, Some(notice))
 }
 
-fn execute_lifecycle(
+fn retained_owner(
     store: &ServerStore,
     scope: &ServerTaskScope,
-    operation: foxy_supervisor::control::Operation,
-    control: &ContentStageControl,
-) -> Result<ServerTaskOutput, ServerStoreError> {
+) -> Result<crate::core::server::owner::Attachment, ServerStoreError> {
     let owner = crate::core::server::owner::attach(store.context())
         .map_err(|_| ServerStoreError::Ownership)?
         .ok_or(ServerStoreError::Ownership)?;
@@ -1705,7 +1775,16 @@ fn execute_lifecycle(
     }) {
         return Err(ServerStoreError::Ownership);
     }
-    owner
+    Ok(owner)
+}
+
+fn execute_lifecycle(
+    store: &ServerStore,
+    scope: &ServerTaskScope,
+    operation: foxy_supervisor::control::Operation,
+    control: &ContentStageControl,
+) -> Result<ServerTaskOutput, ServerStoreError> {
+    retained_owner(store, scope)?
         .run_instance(operation, control)
         .map(ServerTaskOutput::InstanceRuntimeOutcome)
         .map_err(|error| ServerStoreError::Invalid(error.to_string()))

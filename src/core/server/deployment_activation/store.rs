@@ -15,7 +15,7 @@ use crate::core::server::{
     owner::DeploymentExecution, runtime_payload,
 };
 
-pub(super) fn activation_error(error: ActivationError) -> ServerStoreError {
+pub(in crate::core::server) fn activation_error(error: ActivationError) -> ServerStoreError {
     match error {
         ActivationError::Store(error) => error,
         ActivationError::OwnerMismatch => ServerStoreError::Ownership,

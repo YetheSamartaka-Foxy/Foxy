@@ -1,9 +1,23 @@
 use crate::ui::app::Foxy;
+use crate::ui::i18n::is_rtl;
 use eframe::egui::{
     self, Color32, CornerRadius, Label, Margin, Response, RichText, Sense, Stroke, Ui,
 };
+use std::path::Path;
 
 const SECTION_GAP: f32 = 10.0;
+
+/// Canonical Windows paths carry a verbatim prefix that means nothing to the reader.
+pub(super) fn display_directory(directory: &Path) -> String {
+    let text = directory.display().to_string();
+    if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{share}");
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(plain) if plain.as_bytes().get(1) == Some(&b':') => plain.to_owned(),
+        _ => text,
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tone {
@@ -58,24 +72,35 @@ impl Foxy {
 
     /// A compact status badge. The text always carries the meaning; color only reinforces it.
     pub(super) fn server_status_pill(&self, ui: &mut Ui, text: &str, tone: Tone) -> Response {
+        const DOT: f32 = 8.0;
+        const GAP: f32 = 6.0;
+        let padding = egui::vec2(9.0, 3.0);
         let color = self.server_tone_color(tone);
-        egui::Frame::new()
-            .fill(Self::blend_color(self.color_card_bg(), color, 0.16))
-            .stroke(Stroke::new(1.0, color))
-            .corner_radius(CornerRadius::same(10))
-            .inner_margin(Margin::symmetric(8, 2))
-            .show(ui, |ui| {
-                ui.spacing_mut().interact_size.y = 0.0;
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    let height = ui.text_style_height(&egui::TextStyle::Body);
-                    let (rect, _) = ui.allocate_exact_size(egui::vec2(8.0, height), Sense::hover());
-                    ui.painter().circle_filled(rect.center(), 4.0, color);
-                    ui.add(Label::new(RichText::new(text).color(color).strong()).extend())
-                })
-                .inner
-            })
-            .inner
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
+        let content = egui::vec2(DOT + GAP + galley.size().x, galley.size().y);
+        // One allocation keeps the pill on the row's centre line; a nested frame drifts below it.
+        let (rect, response) = ui.allocate_exact_size(content + padding * 2.0, Sense::hover());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+        if ui.is_rect_visible(rect) {
+            let inner = rect.shrink2(padding);
+            let (dot_x, text_x) = if is_rtl() {
+                (inner.right() - DOT / 2.0, inner.left())
+            } else {
+                (inner.left() + DOT / 2.0, inner.left() + DOT + GAP)
+            };
+            let painter = ui.painter();
+            painter.rect(
+                rect,
+                CornerRadius::same(10),
+                Self::blend_color(self.color_card_bg(), color, 0.16),
+                Stroke::new(1.0, color),
+                egui::StrokeKind::Inside,
+            );
+            painter.circle_filled(egui::pos2(dot_x, inner.center().y), DOT / 2.0, color);
+            painter.galley(egui::pos2(text_x, inner.top()), galley, color);
+        }
+        response
     }
 
     /// A tinted message strip for page-level status, warnings and errors. `actions` draws
@@ -159,5 +184,22 @@ mod tests {
     fn yes_no_uses_words() {
         assert_eq!(yes_no(true), "Yes");
         assert_eq!(yes_no(false), "No");
+    }
+}
+
+#[cfg(test)]
+mod directory_tests {
+    use super::*;
+
+    #[test]
+    fn directories_are_shown_without_the_windows_verbatim_prefix() {
+        for (path, shown) in [
+            (r"\\?\R:\Servers\Alpha", r"R:\Servers\Alpha"),
+            (r"\\?\UNC\host\share", r"\\host\share"),
+            (r"\\?\Volume{0}\Alpha", r"\\?\Volume{0}\Alpha"),
+            ("/srv/alpha", "/srv/alpha"),
+        ] {
+            assert_eq!(display_directory(Path::new(path)), shown);
+        }
     }
 }

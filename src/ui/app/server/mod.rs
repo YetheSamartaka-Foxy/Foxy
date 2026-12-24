@@ -1,5 +1,6 @@
 pub(crate) mod arma_admin;
 mod backups;
+pub(crate) mod deploy;
 mod maintenance;
 mod publication;
 mod rcon;
@@ -82,6 +83,7 @@ impl Foxy {
                 "server.deployment-activation-controls",
                 space,
             ))),
+            "server-deploy-controls" => Some(egui::Id::unique(("server.deploy-controls", space))),
             "server-lifecycle-controls" => {
                 Some(egui::Id::unique(("server.lifecycle-controls", space)))
             }
@@ -111,6 +113,7 @@ impl Foxy {
             ServerTaskAction::PollInstanceMonitoring(_)
                 | ServerTaskAction::LoadMaintenance(_)
                 | ServerTaskAction::LoadRcon(_)
+                | ServerTaskAction::LoadDeployStatus(_)
         );
         if self
             .server_view
@@ -162,6 +165,8 @@ impl Foxy {
                     | ServerTaskAction::ImportScenarioLog { .. }
                     | ServerTaskAction::LoadScenarioDiscovery(_)
                     | ServerTaskAction::PollInstanceMonitoring(_)
+                    | ServerTaskAction::LoadDeployStatus(_)
+                    | ServerTaskAction::StopInstance { .. }
                     | ServerTaskAction::LoadMaintenance(_)
                     | ServerTaskAction::ChangeMaintenance { .. }
                     | ServerTaskAction::RunMaintenanceJob { .. }
@@ -267,6 +272,9 @@ impl Foxy {
             ServerTaskAction::StartInstance(_)
                 | ServerTaskAction::StopInstance { .. }
                 | ServerTaskAction::RestartInstance { .. }
+                | ServerTaskAction::StartServer(_)
+                | ServerTaskAction::RestartServer { .. }
+                | ServerTaskAction::ApplyServerDeploy { .. }
         ) {
             self.server_view.lifecycle_outcome = None;
             self.server_view.lifecycle_status = None;
@@ -291,7 +299,20 @@ impl Foxy {
             self.server_view.preflight = None;
             self.server_view.status = None;
         }
+        if matches!(
+            &action,
+            ServerTaskAction::PlanServerDeploy(_) | ServerTaskAction::ApplyServerDeploy { .. }
+        ) {
+            self.server_view.deploy.plan = None;
+            self.server_view.deploy.result = None;
+        }
         let kind = match &action {
+            ServerTaskAction::PlanServerDeploy(_) | ServerTaskAction::ApplyServerDeploy { .. } => {
+                Some(ServerTaskKind::Deploy)
+            }
+            ServerTaskAction::StartServer(_) | ServerTaskAction::RestartServer { .. } => {
+                Some(ServerTaskKind::Lifecycle)
+            }
             ServerTaskAction::SendReforgerAdminCommand {
                 command: crate::core::server::rcon::reforger::ReforgerAdminCommand::ReloadScenario,
                 ..
@@ -466,6 +487,11 @@ impl Foxy {
             None
         } else {
             Some(match &action {
+                ServerTaskAction::PlanServerDeploy(_)
+                | ServerTaskAction::ApplyServerDeploy { .. } => "server-deploy-controls",
+                ServerTaskAction::StartServer(_) | ServerTaskAction::RestartServer { .. } => {
+                    "server-lifecycle-controls"
+                }
                 ServerTaskAction::PlanServiceExport
                 | ServerTaskAction::WriteServiceExport { .. } => "server-service-controls",
                 ServerTaskAction::ReviewServerKeys { .. }
@@ -496,6 +522,9 @@ impl Foxy {
                 | ServerTaskAction::Catalog(Some(
                     DraftChange::Adopt { .. } | DraftChange::Bind { .. },
                 )) => "server-installation-directory",
+                ServerTaskAction::Catalog(Some(
+                    DraftChange::Add { .. } | DraftChange::Replace { .. },
+                )) => "server-header-actions",
                 ServerTaskAction::Catalog(_) => "server-hostname",
                 ServerTaskAction::LoadContentSources
                 | ServerTaskAction::ReloadContentBindings(_)
@@ -605,6 +634,7 @@ impl Foxy {
             Ok(worker) => {
                 self.server_view.pending_focus =
                     stage_control.as_ref().and(kind.map(|kind| match kind {
+                        ServerTaskKind::Deploy => "server-deploy-cancel",
                         ServerTaskKind::Acquisition => "server-content-acquisition-cancel",
                         ServerTaskKind::Lifecycle => "server-lifecycle-cancel",
                         ServerTaskKind::Mission => "server-mission-cancel",
@@ -733,11 +763,20 @@ impl Foxy {
             self.clear_server_edit_buffers();
         }
         if task.passive {
+            let deploy = &mut self.server_view.deploy;
+            deploy.status_failed = deploy.status_requested && deploy.status.is_none();
             self.server_view.status = passive_status;
             self.server_view.error = passive_error.flatten();
         }
         if !task.passive {
             self.server_view.pending_focus = task.restore_focus;
+            self.server_view.deploy.status_requested = false;
+            if !matches!(
+                task.kind,
+                Some(ServerTaskKind::Deploy | ServerTaskKind::Lifecycle | ServerTaskKind::Backup)
+            ) {
+                self.server_view.deploy.plan = None;
+            }
         }
         self.needs_repaint = true;
         if task.passive {
@@ -763,6 +802,10 @@ impl Foxy {
         let mut cancel_response = None;
         ui.horizontal_wrapped(|ui| {
             let phase_label = match (kind, progress.cancel_requested, progress.phase) {
+                (ServerTaskKind::Deploy, true, _) => "Cancelling the deployment...",
+                (ServerTaskKind::Deploy, false, _) => {
+                    deploy_step_label(self.server_view.deploy.progress.step())
+                }
                 (ServerTaskKind::Acquisition, true, _) => {
                     "Cancelling content acquisition; waiting for cleanup..."
                 }
@@ -949,6 +992,7 @@ impl Foxy {
             }
             if !progress.cancel_requested {
                 let cancel_label = match kind {
+                    ServerTaskKind::Deploy => "Cancel server deployment",
                     ServerTaskKind::Acquisition => "Cancel content acquisition",
                     ServerTaskKind::Lifecycle => "Cancel foreground operation",
                     ServerTaskKind::Mission => "Cancel mission operation",
@@ -974,6 +1018,7 @@ impl Foxy {
             }
         });
         let cancel_focus = match kind {
+            ServerTaskKind::Deploy => "server-deploy-cancel",
             ServerTaskKind::Acquisition => "server-content-acquisition-cancel",
             ServerTaskKind::Lifecycle => "server-lifecycle-cancel",
             ServerTaskKind::Mission => "server-mission-cancel",
@@ -1004,5 +1049,19 @@ impl Foxy {
                 self.server_view.pending_focus = None;
             }
         }
+    }
+}
+
+fn deploy_step_label(step: crate::core::server::ServerDeployStep) -> &'static str {
+    use crate::core::server::ServerDeployStep as Step;
+    match step {
+        Step::Review => "Reviewing the deployment...",
+        Step::Loadout => "Step 1 of 6: Saving the server addons...",
+        Step::Configuration => "Step 2 of 6: Saving the server configuration...",
+        Step::Content => "Step 3 of 6: Copying and verifying addon files...",
+        Step::Record => "Step 4 of 6: Recording the deployment...",
+        Step::Preparation => "Step 5 of 6: Preparing the server files...",
+        Step::Activation => "Step 6 of 6: Activating the deployment...",
+        Step::Start => "Starting the server...",
     }
 }

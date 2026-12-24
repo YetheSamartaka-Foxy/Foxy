@@ -1,5 +1,6 @@
 mod acquisition;
 mod control;
+mod inventory;
 mod store;
 mod tree;
 mod validation;
@@ -12,6 +13,7 @@ use super::{ContentBindingsDocument, ServerContext, ServerInstanceId};
 
 pub(crate) use control::ContentStageProgress;
 pub use control::{ContentStageControl, ContentStagePhase};
+pub(in crate::core::server) use inventory::StageSourceInventory;
 pub(super) use store::publish_no_replace;
 pub(super) use store::read_bounded_controlled;
 pub(super) use tree::verify_stage as verify_stage_tree;

@@ -10,7 +10,7 @@ The complete [managed instance example](../examples/json/server_backend/arma3_ma
 
 Every managed setting is optional. An unset setting is omitted from the generated file, so the engine keeps its own default; in the desktop editor that is an unchecked setting or a yes/no setting left at **Engine default**. An enabled empty list stays explicit: an empty file-extension list denies all extensions, while omission leaves engine policy intact. Welcome-message lists keep empty entries, which delay the next message.
 
-Decimal fields accept a decimal point or a single decimal comma when typed, and generated files always use a point without exponent notation. Bandwidth is an unsigned whole number of bits per second and accepts values above 32 bits. Foxy refuses non-finite numbers, values outside each field's range, invalid tuple shapes, unsafe filenames and unknown fields, and the editor keeps **Save draft** disabled while any typed value is invalid.
+Decimal fields accept a decimal point or a single decimal comma when typed, and generated files always use a point without exponent notation. Bandwidth is an unsigned whole number of bits per second and accepts values above 32 bits. Foxy refuses non-finite numbers, values outside each field's range, invalid tuple shapes, unsafe filenames and unknown fields, and the editor keeps **Save changes** disabled while any typed value is invalid.
 
 | Settings section | Managed content |
 | --- | --- |

@@ -1,7 +1,7 @@
 mod arma3;
 mod reforger;
 
-use crate::core::server::{DraftChange, ServerDefinition};
+use crate::core::server::ServerDefinition;
 use crate::ui::app::Foxy;
 use crate::ui::app::server::ServerDialog;
 use crate::ui::i18n::tr;
@@ -25,33 +25,11 @@ impl Foxy {
         };
         let invalid = arma3::has_invalid_edits(ui.ctx(), editor.field_scope());
         let dirty = editor.dirty() || invalid;
-        let mut change = None;
-        let mut discard = false;
         let mut dialog = None;
         let card = self.server_card_frame();
         card.show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
-                let save = self.add_sized_primary_button(
-                    ui,
-                    egui::Vec2::ZERO,
-                    egui::Button::new(self.t("Save draft")),
-                    dirty && !invalid,
-                );
-                Self::focus_outline(ui, &save);
-                if save.clicked() {
-                    change = Some(DraftChange::Replace {
-                        instance: editor.draft.clone(),
-                        expected_revision: editor.baseline.revision,
-                    });
-                }
-                if ui
-                    .add_enabled(dirty, egui::Button::new(self.t("Discard changes")))
-                    .clicked()
-                {
-                    discard = true;
-                }
-                ui.separator();
                 ui.add_enabled_ui(!dirty, |ui| {
                     for (label, action) in [
                         ("Rename draft", ServerDialog::Rename),
@@ -163,15 +141,8 @@ impl Foxy {
         });
         editor.invalid_input = arma3::has_invalid_edits(ui.ctx(), field_scope);
         self.server_view.editor = Some(editor);
-        if discard {
-            arma3::clear_edit_buffers(ui.ctx());
-            self.server_view.discard();
-        }
         if let Some(dialog) = dialog {
             self.open_server_draft_dialog(dialog);
-        }
-        if let Some(change) = change {
-            self.start_server_draft_task(Some(change));
         }
     }
 }

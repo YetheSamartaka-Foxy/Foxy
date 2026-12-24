@@ -57,6 +57,15 @@ pub(super) fn hash_id(value: &str, prefix: &str) -> bool {
     })
 }
 
+pub(in crate::core::server) fn arma_engine_version(
+    layout: &crate::core::server::TestedEngineLayout,
+) -> Option<u16> {
+    match layout.tested_runtime_version {
+        "2.22.154089" => Some(222),
+        _ => None,
+    }
+}
+
 impl ServerStore {
     pub(super) fn validate_native_runtime_paths(
         &self,
@@ -167,10 +176,7 @@ impl ServerStore {
         };
         let layout = super::super::engine_layout::observe_tested_layout(&installation)
             .ok_or(ServerStoreError::UnsupportedGame)?;
-        let version = match layout.tested_runtime_version {
-            "2.22.154089" => 222,
-            _ => return Err(ServerStoreError::UnsupportedGame),
-        };
+        let version = arma_engine_version(&layout).ok_or(ServerStoreError::UnsupportedGame)?;
         arma.validate_engine_version(version)
             .map_err(ServerStoreError::Invalid)?;
         self.validate_configuration_bindings(&configuration_instance)?;

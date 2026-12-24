@@ -432,7 +432,7 @@ fn add_server_opens_setup_only_after_a_current_catalog_save() {
     assert_eq!(state.page, ServerPage::Add);
     assert_eq!(state.new_name, instance.display_name);
     assert!(state.finish(&current, Ok(result(current.clone(), true))));
-    assert_eq!(state.page, ServerPage::Setup);
+    assert_eq!(state.page, ServerPage::Overview);
     assert_eq!(state.selected, Some(instance.id));
     assert!(state.new_name.is_empty());
 }
@@ -889,4 +889,122 @@ fn native_activation_results_require_the_captured_owner_and_selected_instance() 
     assert!(state.activation_status.is_none());
     assert!(state.activation_plan.is_none());
     assert!(state.activation_resolution.is_none());
+}
+
+fn deploy_status(
+    id: &ServerInstanceId,
+    instance_revision: u64,
+) -> crate::core::server::ServerDeployStatus {
+    crate::core::server::ServerDeployStatus {
+        instance_id: id.clone(),
+        instance_revision,
+        state: crate::core::server::ServerDeployState::Current,
+        activation_generation: 1,
+        changes: vec![],
+        addon_profiles: 0,
+        engine_tested: Some(true),
+        recovery_required: false,
+        integrity_verified: false,
+    }
+}
+
+#[test]
+fn deployment_status_applies_only_to_the_shown_saved_revision() {
+    let captured = scope("status");
+    let instance = ServerInstance::draft("alpha", ServerDefinitionKind::Arma3, "Fixture").unwrap();
+    let (id, revision) = (instance.id.clone(), instance.revision);
+    let mut state = ServerViewState {
+        selected: Some(id.clone()),
+        editor: Some(ServerEditor::new(instance)),
+        ..Default::default()
+    };
+    let result = |status| {
+        Ok(ServerTaskResult {
+            scope: captured.clone(),
+            output: ServerTaskOutput::DeployStatus(status),
+        })
+    };
+    state.finish(&captured, result(deploy_status(&id, revision + 1)));
+    assert!(state.deploy.status.is_none());
+    state.finish(
+        &captured,
+        result(deploy_status(&ServerInstanceId::new(), revision)),
+    );
+    assert!(state.deploy.status.is_none());
+    state.finish(&captured, result(deploy_status(&id, revision)));
+    assert!(state.deploy.status.is_some());
+}
+
+#[test]
+fn a_failed_deployment_keeps_its_result_and_drops_views_it_may_have_changed() {
+    use crate::core::server::{ActiveDeploymentEffect, ServerDeployFailure, ServerDeployStep};
+
+    let captured = scope("deploy");
+    let instance = ServerInstance::draft("alpha", ServerDefinitionKind::Arma3, "Fixture").unwrap();
+    let id = instance.id.clone();
+    let mut state = ServerViewState {
+        selected: Some(id.clone()),
+        editor: Some(ServerEditor::new(instance)),
+        content_plan: Some(content_plan(id.clone())),
+        content_bindings_load_requested: true,
+        ..Default::default()
+    };
+    state.deploy.status = Some(deploy_status(&id, 1));
+    state.deploy.status_requested = true;
+    state.finish(
+        &captured,
+        Ok(ServerTaskResult {
+            scope: captured.clone(),
+            output: ServerTaskOutput::ServerDeployFinished {
+                instance_id: id,
+                result: Box::new(Err(ServerDeployFailure {
+                    step: ServerDeployStep::Content,
+                    error: ServerStoreError::DeploymentCancelled,
+                    active_deployment: ActiveDeploymentEffect::Unchanged,
+                })),
+            },
+        }),
+    );
+    let result = state.deploy.result.as_deref().unwrap();
+    assert!(result.as_ref().unwrap_err().cancelled());
+    assert!(state.deploy.status.is_none() && !state.deploy.status_requested);
+    assert!(state.content_plan.is_none() && !state.content_bindings_load_requested);
+    assert!(state.error.is_none() && !state.dirty());
+}
+
+#[test]
+fn only_the_first_load_selects_a_single_server() {
+    let captured = scope("load");
+    let instance =
+        |name| ServerInstance::draft("alpha", ServerDefinitionKind::Arma3, name).unwrap();
+    let load = |instances: Vec<ServerInstance>| {
+        Ok(ServerTaskResult {
+            scope: captured.clone(),
+            output: ServerTaskOutput::Catalog {
+                catalog: ServerCatalog {
+                    schema_version: 1,
+                    game_space_id: "alpha".into(),
+                    game_id: "arma3".into(),
+                    revision: 1,
+                    installations: vec![],
+                    instances,
+                },
+                selected: None,
+                saved: false,
+                migration_pending: false,
+            },
+        })
+    };
+    let only = instance("MainServer");
+    let mut state = ServerViewState::default();
+    assert!(state.finish(&captured, load(vec![only.clone()])));
+    assert_eq!(state.selected, Some(only.id.clone()));
+    assert_eq!(state.status, None);
+    // A later reload, such as the one after a removal, never moves the selection by itself.
+    assert!(state.finish(&captured, load(vec![only.clone()])));
+    assert_eq!(state.selected, None);
+
+    let mut state = ServerViewState::default();
+    assert!(state.finish(&captured, load(vec![only, instance("SecondServer")])));
+    assert_eq!(state.selected, None);
 }

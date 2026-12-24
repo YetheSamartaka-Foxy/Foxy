@@ -440,6 +440,7 @@ mod tests {
                 ServerPage::Profiles,
                 ServerPage::Records,
                 ServerPage::Deployment,
+                ServerPage::Activation,
                 ServerPage::Operations,
                 ServerPage::Recovery,
                 ServerPage::Tools,

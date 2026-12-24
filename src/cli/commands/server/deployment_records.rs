@@ -20,6 +20,7 @@ pub(super) fn run(
         ServerDeployCommand::SelectPlan(_) => "server.deploy.select-plan",
         ServerDeployCommand::Select(_) => "server.deploy.select",
         ServerDeployCommand::Plan(_)
+        | ServerDeployCommand::Run { .. }
         | ServerDeployCommand::Runtime { .. }
         | ServerDeployCommand::Activation { .. }
         | ServerDeployCommand::Pins(_)
@@ -166,6 +167,7 @@ pub(super) fn run(
                 ))
             }
             ServerDeployCommand::Plan(_)
+            | ServerDeployCommand::Run { .. }
             | ServerDeployCommand::Runtime { .. }
             | ServerDeployCommand::Activation { .. }
             | ServerDeployCommand::Pins(_)

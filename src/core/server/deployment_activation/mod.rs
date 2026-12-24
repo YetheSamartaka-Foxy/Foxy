@@ -6,6 +6,8 @@ pub use profile::NativeProfileSeed;
 mod runtime;
 mod store;
 mod verification;
+pub(in crate::core::server) use runtime::arma_engine_version;
+pub(in crate::core::server) use store::activation_error;
 
 use serde::{Deserialize, Serialize};
 

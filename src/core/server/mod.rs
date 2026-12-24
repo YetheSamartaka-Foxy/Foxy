@@ -23,6 +23,7 @@ mod deployment_records;
 mod deployments;
 mod distribution;
 mod engine_layout;
+mod guided_deployment;
 mod headless;
 mod import_report;
 mod installation;
@@ -107,6 +108,13 @@ pub use deployments::{
 };
 pub use distribution::ContentChannel;
 pub use engine_layout::TestedEngineLayout;
+pub use guided_deployment::{
+    ActiveDeploymentEffect, CONTENT_COPIES as DEPLOY_CONTENT_COPIES, ServerDeployArea,
+    ServerDeployChange, ServerDeployFailure, ServerDeployIssue, ServerDeployOutcome,
+    ServerDeployPlan, ServerDeployProgress, ServerDeployState, ServerDeployStatus,
+    ServerDeployStep, ServerLoadoutAction,
+};
+pub(crate) use guided_deployment::{deploy_server, restart_server, start_server};
 pub use headless::{
     Arma3HeadlessClient, HEADLESS_LOOPBACK, HeadlessAddonSelection, HeadlessClientState,
     HeadlessClientStatus, HeadlessConnection, HeadlessGroupStatus, HeadlessLaunchPlan,

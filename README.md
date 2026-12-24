@@ -317,6 +317,7 @@ Behavior:
 | `server deploy prepare|commit|list|verify ...` | Prepare and save an immutable offline record, inspect its ID inventory, or verify its referenced archives; save requires the exact reviewed fingerprint |
 | `server deploy select-plan|select <id> <record-id> ...` | Review and explicitly select an indexed offline record; select requires the reviewed fingerprint and `--yes` unless dry-run |
 | `server deploy runtime plan|build|list|verify ...` | Review, build, inventory or verify immutable copies of the selected offline record; build does not activate runtime files |
+| `server deploy run status|plan|apply ...` | Compare the saved server with its active deployment, or review and deploy it in one operation without starting it; apply requires the review fingerprint and `--yes` except dry-run |
 | `server deploy activation plan|apply|status|recovery-plan|resolve ...` | Review and activate an exact native Arma or Reforger runtime generation or review and resolve its transaction; apply/resolve require the review fingerprint and `--yes` except dry-run |
 | `server content consumers [--game-space <id>]` | Report exact source/repository identities, same-root cross-space profiles, and instance consumers; physical-installation registrations are cross-root |
 | `server deploy pins|pin|unpin ...` | Inspect or change retained deployment-record pins with generation guards; changes require `--yes` |

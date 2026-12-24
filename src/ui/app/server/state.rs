@@ -81,6 +81,8 @@ pub(crate) enum ServerDialog {
 pub(crate) struct ServerViewState {
     pub page: super::ServerPage,
     pub profile_editor: super::ServerProfileEditor,
+    pub deploy: super::deploy::ServerDeployViewState,
+    pub mission_library_requested: bool,
     pub instance_filter: String,
     pub pending_sidebar_selection: Option<ServerInstanceId>,
     pub focus_add_name: bool,
@@ -135,6 +137,7 @@ pub(crate) struct ServerViewState {
     pub activation_resolution: Option<Box<DeploymentResolutionReview>>,
     pub activation_outcome: Option<DeploymentOperationOutcome>,
     pub pending_focus: Option<&'static str>,
+    pub refocus_field: Option<egui::Id>,
     pub configuration_plan: Option<Box<ConfigurationCommitPlan>>,
     pub configuration_revisions: Option<ConfigurationRevisions>,
     pub configuration_choice: Option<String>,
@@ -356,6 +359,7 @@ impl ServerViewState {
             return false;
         };
         self.editor = Some(ServerEditor::new(instance.clone()));
+        self.deploy = Default::default();
         self.key_review = None;
         self.key_selection.clear();
         self.key_operator_files.clear();
@@ -439,6 +443,40 @@ impl ServerViewState {
         }
     }
 
+    /// A deployment writes several documents even when a later step fails, so cached views of them
+    /// are dropped either way.
+    fn finish_deploy(&mut self, result: Box<super::deploy::ServerDeployResult>) {
+        self.deploy.invalidate();
+        self.content_sources = None;
+        self.content_bindings.clear();
+        self.content_plan = None;
+        self.saved_content_bindings = None;
+        self.content_bindings_load_requested = false;
+        self.content_bindings_plan = None;
+        self.configuration_revisions = None;
+        self.configuration_choice = None;
+        self.invalidate_content_stage();
+        self.deployment_record_plan = None;
+        self.invalidate_deployment_record_selection_plan();
+        self.deployment_record_state = None;
+        self.deployment_record_inspection_selection = None;
+        self.deployment_record_verification = None;
+        self.deployment_record_commit = None;
+        self.invalidate_deployment_preparation();
+        self.invalidate_reconciliation();
+        self.lifecycle_plan = None;
+        self.monitoring_last_refresh = None;
+        self.error = None;
+        if let Ok(outcome) = result.as_ref()
+            && let Some(started) = &outcome.start
+        {
+            self.lifecycle_status = Some(started.status.clone());
+            self.lifecycle_monitoring = None;
+            self.lifecycle_outcome = Some((**started).clone());
+        }
+        self.deploy.result = Some(result);
+    }
+
     pub fn invalidate_content_stage(&mut self) {
         self.content_stage_plan = None;
         self.content_stage_report = None;
@@ -518,6 +556,9 @@ impl ServerViewState {
             }
             let target = match &result.output {
                 ServerTaskOutput::ConfigurationImportPlan(plan) => Some(&plan.report.instance_id),
+                ServerTaskOutput::DeployStatus(status) => Some(&status.instance_id),
+                ServerTaskOutput::ServerDeployPlan(plan) => Some(&plan.instance_id),
+                ServerTaskOutput::ServerDeployFinished { instance_id, .. } => Some(instance_id),
                 ServerTaskOutput::InstanceStartPlan(plan) => Some(&plan.instance_id),
                 ServerTaskOutput::SessionInventory(inventory)
                 | ServerTaskOutput::SessionApplied(inventory) => Some(&inventory.instance_id),
@@ -660,8 +701,31 @@ impl ServerViewState {
         {
             return false;
         }
-        self.loaded = true;
+        let first_load = !std::mem::replace(&mut self.loaded, true);
         match result {
+            Ok(ServerTaskResult {
+                output: ServerTaskOutput::DeployStatus(status),
+                ..
+            }) => {
+                if self
+                    .editor
+                    .as_ref()
+                    .is_some_and(|editor| editor.baseline.revision == status.instance_revision)
+                {
+                    self.deploy.status = Some(status);
+                }
+            }
+            Ok(ServerTaskResult {
+                output: ServerTaskOutput::ServerDeployPlan(plan),
+                ..
+            }) => {
+                self.deploy.plan = Some(plan);
+                self.error = None;
+            }
+            Ok(ServerTaskResult {
+                output: ServerTaskOutput::ServerDeployFinished { result, .. },
+                ..
+            }) => self.finish_deploy(result),
             Ok(ServerTaskResult {
                 output: ServerTaskOutput::ServerKeys(review),
                 ..
@@ -1422,18 +1486,18 @@ impl ServerViewState {
                 self.invalidate_reforger_addon_acquisition();
                 self.reforger_addon_lock = None;
                 self.reforger_addon_lock_loaded = false;
+                let selected = selected.or_else(|| {
+                    let instances = &self.catalog.as_ref()?.instances;
+                    (first_load && instances.len() == 1).then(|| instances[0].id.clone())
+                });
                 if let Some(selected) = selected {
                     self.select(&selected);
                     if saved && self.page == super::ServerPage::Add {
-                        self.page = super::ServerPage::Setup;
+                        self.page = super::ServerPage::Overview;
                         self.new_name.clear();
                     }
                 }
-                self.status = Some(if saved {
-                    "Server draft saved."
-                } else {
-                    "Server drafts loaded."
-                });
+                self.status = saved.then_some("Server draft saved.");
                 self.error = None;
                 self.dialog = None;
             }

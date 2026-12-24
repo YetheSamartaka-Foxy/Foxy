@@ -2,6 +2,7 @@ use super::chrome::{Tone, yes_no};
 use crate::core::server::InstanceRuntimePhase;
 use crate::ui::app::Foxy;
 use crate::ui::app::server::ServerTaskAction;
+use crate::ui::app::server::deploy::{self, STOP_TIMEOUT_MS};
 use crate::ui::i18n::{tr, tr_fmt};
 use eframe::egui::{self, Ui};
 use std::time::{Duration, Instant};
@@ -215,19 +216,20 @@ impl Foxy {
             .as_ref()
             .is_some_and(|plan| plan.instance_id == id);
         let status = self.observed_server_status(&id).cloned();
-        let can_start = status.as_ref().is_some_and(|status| {
-            status.phase == InstanceRuntimePhase::NotOwned
-                || (status.phase == InstanceRuntimePhase::Exited && status.cleanup_verified)
-        });
+        let can_start = status.as_ref().is_some_and(deploy::can_start);
         let run_generation = status.as_ref().map(|status| status.run_generation);
-        let can_stop = status.as_ref().is_some_and(|status| {
-            status.phase != InstanceRuntimePhase::NotOwned
-                && status.phase != InstanceRuntimePhase::Exited
+        let can_stop = status.as_ref().is_some_and(deploy::can_stop);
+        let deployment = self.server_view.deploy.status.as_ref();
+        let deployment_ready = deployment
+            .is_some_and(|status| status.activation_generation > 0 && !status.recovery_required);
+        let changes_pending = deployment.is_some_and(|status| {
+            status.state == crate::core::server::ServerDeployState::ChangesPending
         });
 
         Some(ui.push_id("server.lifecycle-controls", |ui| {
             let (phase_label, phase_tone) = self.server_runtime_badge(&id);
             ui.horizontal_wrapped(|ui| {
+                ui.set_row_height(ui.spacing().interact_size.y);
                 ui.heading(tr("Server lifecycle"));
                 ui.add_space(6.0);
                 let message = tr_fmt("Server status: {status}", &[("status", phase_label.clone())]);
@@ -240,22 +242,24 @@ impl Foxy {
                 self.server_callout(
                     ui,
                     Tone::Warning,
-                    &tr("Save or discard draft edits before planning or changing the running server."),
+                    &tr("Save or discard your changes before starting or restarting the server. You can still stop it."),
                     |_| {},
                 );
             }
             if let Some(status) = status.as_ref() {
                 let observed = |value: bool| tr(if value { "Observed" } else { "Not observed" });
                 let verified = |value: bool| tr(if value { "Verified" } else { "Not verified" });
-                self.server_facts(
-                    ui,
-                    "lifecycle",
-                    &[
-                        (tr("Server process"), observed(status.process_exists)),
-                        (tr("Readiness"), verified(status.readiness_verified)),
-                        (tr("Cleanup"), verified(status.cleanup_verified)),
-                    ],
-                );
+                if status.phase != InstanceRuntimePhase::NotOwned {
+                    self.server_facts(
+                        ui,
+                        "lifecycle",
+                        &[
+                            (tr("Server process"), observed(status.process_exists)),
+                            (tr("Readiness"), verified(status.readiness_verified)),
+                            (tr("Cleanup"), verified(status.cleanup_verified)),
+                        ],
+                    );
+                }
                 if status.stop_timed_out {
                     self.server_callout(ui, Tone::Danger, &tr("Stop timed out. The owner retains the process and cleanup responsibility."), |_| {});
                 }
@@ -283,67 +287,49 @@ impl Foxy {
 
             ui.add_space(6.0);
             let mut status_button = None;
+            let restartable = can_stop && deployment_ready;
             ui.horizontal_wrapped(|ui| {
                 status_button = self.render_server_runtime_refresh(ui);
-                let plan = ui.add_enabled(!busy && !dirty, egui::Button::new(tr("Plan server start")));
-                Self::focus_outline(ui, &plan);
-                if plan.clicked() {
-                    self.server_view.lifecycle_plan = None;
-                    self.start_server_task(ServerTaskAction::PlanInstanceStart(id.clone()));
-                }
                 if can_stop {
                     let expected_run_generation = run_generation.unwrap_or_default();
-                    if ui
+                    let restart = ui
                         .add_enabled(
-                            !busy && !dirty,
-                            egui::Button::new(tr("Stop server gracefully")),
+                            !busy && !dirty && restartable,
+                            egui::Button::new(tr("Restart server")),
                         )
-                        .clicked()
-                    {
-                        self.start_server_task(ServerTaskAction::StopInstance {
+                        .on_hover_text(tr("Stops the server, then starts the active deployment again."));
+                    Self::focus_outline(ui, &restart);
+                    if restart.clicked() {
+                        self.start_server_task(ServerTaskAction::RestartServer {
                             id: id.clone(),
                             expected_run_generation,
-                            force: false,
-                            timeout_ms: 30_000,
+                            timeout_ms: STOP_TIMEOUT_MS,
                         });
                     }
-                    if self.server_view.lifecycle_allow_force
-                        && ui
-                            .add_enabled(
-                                !busy && !dirty,
-                                egui::Button::new(
-                                    egui::RichText::new(tr("Force stop server"))
-                                        .color(self.color_error()),
-                                ),
-                            )
-                            .clicked()
-                    {
-                        self.start_server_task(ServerTaskAction::StopInstance {
-                            id: id.clone(),
-                            expected_run_generation,
-                            force: true,
-                            timeout_ms: 30_000,
-                        });
-                    }
-                    if plan_matches
-                        && ui
-                            .add_enabled(
-                                !busy && !dirty,
-                                egui::Button::new(tr("Restart with reviewed plan")),
-                            )
-                            .clicked()
-                        && let Some(plan) = self.server_view.lifecycle_plan.take()
-                    {
-                        self.start_server_task(ServerTaskAction::RestartInstance {
-                            plan,
-                            expected_run_generation,
-                            force: false,
-                            timeout_ms: 30_000,
-                        });
+                    if self.server_view.lifecycle_allow_force {
+                        let force = ui.add_enabled(
+                            !busy,
+                            egui::Button::new(
+                                egui::RichText::new(tr("Force stop server"))
+                                    .color(self.color_error()),
+                            ),
+                        );
+                        Self::focus_outline(ui, &force);
+                        if force.clicked() {
+                            self.start_server_task(ServerTaskAction::StopInstance {
+                                id: id.clone(),
+                                expected_run_generation,
+                                force: true,
+                                timeout_ms: STOP_TIMEOUT_MS,
+                            });
+                        }
                     }
                 }
             });
             if can_stop {
+                if changes_pending {
+                    self.server_note(ui, tr("Saved changes are not deployed. Stop the server, then deploy them."));
+                }
                 ui.checkbox(
                     &mut self.server_view.lifecycle_allow_force,
                     tr("Allow force termination"),
@@ -352,64 +338,43 @@ impl Foxy {
                     self.server_callout(ui, Tone::Danger, &tr("Force termination may lose server saves or leave cleanup incomplete. Use it only after graceful stop fails."), |_| {});
                 }
             }
+            let detached = self.mode_ownership.snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot.lifetime == crate::core::server::owner::OwnerLifetime::Detached
+            });
+            self.server_note(ui, super::deploy::owner_lifetime_note(detached));
 
-            if let Some(plan) = self
-                .server_view
-                .lifecycle_plan
-                .as_ref()
-                .filter(|plan| plan.instance_id == id)
-            {
-                ui.add_space(6.0);
-                let detached = self.mode_ownership.snapshot.as_ref().is_some_and(|snapshot| {
-                    snapshot.lifetime == crate::core::server::owner::OwnerLifetime::Detached
-                });
-                let rows = [
-                    (tr("Runtime"), plan.runtime_id.clone()),
-                    (tr("Activation generation"), plan.activation_generation.to_string()),
-                    (tr("Fingerprint"), plan.fingerprint.clone()),
-                ];
-                let headless = plan.launch.headless.clone();
-                egui::CollapsingHeader::new(tr("Reviewed server start plan"))
-                    .default_open(true)
+            if deployment_ready || plan_matches {
+                egui::CollapsingHeader::new(tr("Review the exact start plan"))
+                    .id_salt("server-start-review")
+                    .open(plan_matches.then_some(true))
                     .show(ui, |ui| {
-                        self.server_facts(ui, "start-plan", &rows);
-                        self.server_note(ui, tr("Review the committed runtime and fingerprint before starting. A process ID alone does not verify readiness."));
-                        self.server_note(ui, tr(if detached {
-                            "The detached owner remains supervised when this window closes. Its database and process claims stay held."
-                        } else {
-                            "Starting accepts this foreground lifetime policy: closing its owner requests shutdown, waits five seconds, then force-cleans remaining server trees. Forced cleanup may lose saves. Closing an attached window leaves its external owner running."
-                        }));
-                        if !headless.is_empty() {
-                            egui::CollapsingHeader::new(tr_fmt(
-                                "Headless clients in this plan: {count}",
-                                &[("count", headless.len().to_string())],
-                            )).id_salt("server-headless-start-plan").show(ui, |ui| {
-                                for client in &headless {
-                                    ui.label(format!(
-                                        "{} ({}): {}",
-                                        client.name,
-                                        client.id,
-                                        client.arguments.join(" ")
-                                    ));
-                                }
-                                if headless.iter().any(|client| client.join_password) {
-                                    self.server_note(ui, tr("Headless clients read the join password from a private parameter file, not the command line."));
-                                }
-                            });
-                        }
+                        ui.horizontal_wrapped(|ui| {
+                            let plan = ui.add_enabled(!busy && !dirty, egui::Button::new(tr("Plan server start")));
+                            Self::focus_outline(ui, &plan);
+                            if plan.clicked() {
+                                self.server_view.lifecycle_plan = None;
+                                self.start_server_task(ServerTaskAction::PlanInstanceStart(id.clone()));
+                            }
+                            if can_stop
+                                && plan_matches
+                                && ui
+                                    .add_enabled(
+                                        !busy && !dirty,
+                                        egui::Button::new(tr("Restart with reviewed plan")),
+                                    )
+                                    .clicked()
+                                && let Some(plan) = self.server_view.lifecycle_plan.take()
+                            {
+                                self.start_server_task(ServerTaskAction::RestartInstance {
+                                    plan,
+                                    expected_run_generation: run_generation.unwrap_or_default(),
+                                    force: false,
+                                    timeout_ms: STOP_TIMEOUT_MS,
+                                });
+                            }
+                        });
+                        self.render_server_start_plan(ui, &id, !busy && !dirty && can_start);
                     });
-                let start = self.add_sized_primary_button(
-                    ui,
-                    egui::Vec2::ZERO,
-                    egui::Button::new(tr("Start reviewed server")),
-                    !busy && !dirty && can_start,
-                );
-                Self::focus_outline(ui, &start);
-                if start.clicked()
-                    && let Some(plan) = self.server_view.lifecycle_plan.take()
-                {
-                    self.start_server_task(ServerTaskAction::StartInstance(plan));
-                }
             }
 
             let headless_capable = crate::core::game::registry()
@@ -467,6 +432,60 @@ impl Foxy {
             }
             status_button
         }).inner).flatten()
+    }
+
+    fn render_server_start_plan(
+        &mut self,
+        ui: &mut Ui,
+        id: &crate::core::server::ServerInstanceId,
+        can_start: bool,
+    ) {
+        let Some(plan) = self
+            .server_view
+            .lifecycle_plan
+            .as_ref()
+            .filter(|plan| &plan.instance_id == id)
+        else {
+            return;
+        };
+        let rows = [
+            (tr("Runtime"), plan.runtime_id.clone()),
+            (
+                tr("Activation generation"),
+                plan.activation_generation.to_string(),
+            ),
+            (tr("Fingerprint"), plan.fingerprint.clone()),
+        ];
+        let headless = plan.launch.headless.clone();
+        self.server_facts(ui, "start-plan", &rows);
+        self.server_note(ui, tr("Review the committed runtime and fingerprint before starting. A process ID alone does not verify readiness."));
+        if !headless.is_empty() {
+            egui::CollapsingHeader::new(tr_fmt(
+                "Headless clients in this plan: {count}",
+                &[("count", headless.len().to_string())],
+            ))
+            .id_salt("server-headless-start-plan")
+            .show(ui, |ui| {
+                for client in &headless {
+                    ui.label(format!(
+                        "{} ({}): {}",
+                        client.name,
+                        client.id,
+                        client.arguments.join(" ")
+                    ));
+                }
+                if headless.iter().any(|client| client.join_password) {
+                    self.server_note(ui, tr("Headless clients read the join password from a private parameter file, not the command line."));
+                }
+            });
+        }
+        let start = ui.add_enabled(can_start, egui::Button::new(tr("Start reviewed server")));
+        Self::focus_outline(ui, &start);
+        if start.clicked()
+            && let Some(plan) = self.server_view.lifecycle_plan.take()
+        {
+            self.start_server_task(ServerTaskAction::StartInstance(plan));
+        }
     }
 }
 

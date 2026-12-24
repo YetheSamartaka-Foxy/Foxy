@@ -1,9 +1,11 @@
+use super::chrome::{Tone, display_directory};
 use crate::core::game::{registry, spaces};
 use crate::core::server::DraftChange;
-use crate::ui::app::Foxy;
 use crate::ui::app::server::ServerTaskAction;
+use crate::ui::app::{Foxy, agent_support};
 use crate::ui::i18n::tr;
 use eframe::egui::{self, Ui};
+use rfd::FileDialog;
 
 impl Foxy {
     pub(super) fn render_server_installation(&mut self, ui: &mut Ui) {
@@ -45,12 +47,22 @@ impl Foxy {
                         self.server_view.inspection = None;
                         self.server_view.inspection_build = None;
                     }
-                    if ui.button(tr("Inspect installation")).clicked() {
+                    let mut inspect = false;
+                    if ui.button(tr("Browse")).clicked()
+                        && let Some(path) = agent_support::pick_folder(|| FileDialog::new().pick_folder())
+                    {
+                        self.server_view.installation_directory = path.display().to_string();
+                        self.server_view.inspection = None;
+                        self.server_view.inspection_build = None;
+                        inspect = true;
+                    }
+                    inspect |= ui.button(tr("Inspect installation")).clicked();
+                    if inspect {
                         action = Some(ServerTaskAction::Inspect(self.server_view.installation_directory.clone().into()));
                     }
                 });
                 if let Some(installation) = &self.server_view.inspection {
-                    ui.label(installation.directory.display().to_string());
+                    ui.label(display_directory(&installation.directory));
                     ui.label(self.t_fmt("Executable: {name}; platform: {platform}; bytes: {bytes}", &[("name", installation.executable.clone()), ("platform", format!("{:?}", installation.platform)), ("bytes", installation.evidence.bytes.to_string())]));
                     ui.monospace(&installation.evidence.blake3);
                     if let Some(build) = &self.server_view.inspection_build {
@@ -67,11 +79,13 @@ impl Foxy {
                             };
                             ui.label(self.t_fmt(description, &[("version", layout.tested_runtime_version.into())]));
                         } else {
-                            ui.label(tr("This executable does not match a native-tested engine layout."));
+                            self.server_callout(ui, Tone::Warning, &tr("Foxy hasn't been tested with this dedicated server build, so it can't be deployed yet."), |_| {});
                         }
                     }
                     ui.label(tr("Layout compatibility does not authorize deployment or Start. Package completeness and vendor authenticity remain unverified."));
-                    if ui.button(tr("Adopt and bind inspected installation")).clicked() {
+                    let adopt = self.add_sized_primary_button(ui, egui::Vec2::ZERO, egui::Button::new(tr("Adopt and bind inspected installation")), true);
+                    Self::focus_outline(ui, &adopt);
+                    if adopt.clicked() {
                         action = Some(ServerTaskAction::Catalog(Some(DraftChange::Adopt { id: id.clone(), expected_revision, installation: installation.clone() })));
                     }
                 }
@@ -83,7 +97,7 @@ impl Foxy {
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut self.server_view.installation_choice, None, tr("No installation"));
                             for installation in &installations {
-                                ui.selectable_value(&mut self.server_view.installation_choice, Some(installation.id.clone()), installation.directory.display().to_string()).on_hover_text(installation.id.as_str());
+                                ui.selectable_value(&mut self.server_view.installation_choice, Some(installation.id.clone()), display_directory(&installation.directory)).on_hover_text(installation.id.as_str());
                             }
                         });
                     combo.response.labelled_by(choice_label.id);
@@ -92,7 +106,7 @@ impl Foxy {
                     }
                 });
                 if let Some(installation) = installations.iter().find(|item| Some(&item.id) == binding.as_ref()) {
-                    ui.label(installation.directory.display().to_string());
+                    ui.label(display_directory(&installation.directory));
                 }
             }
             if capabilities.deployment_preflight && ui.button(tr("Review deployment preflight")).clicked() {

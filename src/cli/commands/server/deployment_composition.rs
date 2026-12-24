@@ -13,6 +13,9 @@ pub(super) fn run(
     command: ServerDeployCommand,
 ) -> Result<CommandSuccess, CommandError> {
     let command = match command {
+        ServerDeployCommand::Run { command } => {
+            return super::guided_deployment::run(cli, context, command);
+        }
         ServerDeployCommand::Activation { command } => {
             return super::deployment_activation::run(cli, context, command);
         }

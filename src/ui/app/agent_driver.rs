@@ -2836,6 +2836,21 @@ impl Foxy {
             "editor": self.server_view.editor.as_ref().map(|editor| &editor.draft),
             "error": self.server_view.error.as_ref().map(ToString::to_string),
         });
+        let deploy = &self.server_view.deploy;
+        value["deploy"] = json!({
+            "plan": deploy.plan,
+            "status": deploy.status,
+            "start_after": deploy.start_after,
+            "step": deploy.progress.step().as_str(),
+            "result": deploy.result.as_ref().map(|result| match result.as_ref() {
+                Ok(outcome) => json!({"started": outcome.start.is_some(), "start_error": outcome.start_error}),
+                Err(failure) => json!({
+                    "step": failure.step.as_str(),
+                    "error": failure.error.to_string(),
+                    "active_deployment": failure.active_deployment,
+                }),
+            }),
+        });
         value["activation_plan"] = json!(self.server_view.activation_plan);
         value["activation_status"] = json!(self.server_view.activation_status);
         value["activation_resolution"] = json!(self.server_view.activation_resolution);

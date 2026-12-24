@@ -1,6 +1,7 @@
 mod arma_admin;
 mod addon_profiles;
 mod backups;
+mod checklist;
 mod chrome;
 mod configuration;
 mod consumer_recovery;
@@ -11,6 +12,7 @@ mod deployment_activation;
 mod deployment_composition;
 mod deployment_preparation;
 mod deployment_records;
+mod deploy;
 mod dialogs;
 mod editor;
 mod headless;

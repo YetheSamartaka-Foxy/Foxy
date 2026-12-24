@@ -3135,6 +3135,11 @@ pub enum ServerMissionCommand {
 
 #[derive(Subcommand, Debug)]
 pub enum ServerDeployCommand {
+    /// Review and deploy the saved server in one operation without starting it.
+    Run {
+        #[command(subcommand)]
+        command: ServerDeployRunCommand,
+    },
     /// Review, activate and recover exact native runtime generations without starting a server.
     Activation {
         #[command(subcommand)]
@@ -3170,6 +3175,23 @@ pub enum ServerDeployCommand {
         #[command(subcommand)]
         command: ServerDeploymentReconcileCommand,
     },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ServerDeployRunCommand {
+    /// Compare the saved server with its active deployment without checking file integrity.
+    Status(ServerInstanceSelector),
+    /// Review everything the deployment would copy and every problem that blocks it.
+    Plan(ServerInstanceSelector),
+    /// Run every step of the exact reviewed deployment; requires --yes except for dry-run.
+    Apply(ServerDeployRunApplyArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct ServerDeployRunApplyArgs {
+    pub id: String,
+    #[arg(long, help = "Exact fingerprint returned by deploy run plan")]
+    pub expected_plan_fingerprint: String,
 }
 
 #[derive(Args, Debug)]

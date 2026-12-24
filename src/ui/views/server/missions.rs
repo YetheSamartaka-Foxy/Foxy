@@ -39,6 +39,19 @@ impl Foxy {
         if operator_owned {
             ui.label(tr("Operator-owned server configuration controls the mission cycle. Library review remains available, but cycle changes are disabled."));
         }
+        if self.server_view.mission_library.is_none()
+            && !self.server_view.mission_library_requested
+            && !busy
+            && self.pending_game_space_switch.is_none()
+        {
+            self.server_view.mission_library_requested = true;
+            let focus = self.server_view.pending_focus;
+            self.start_server_task(ServerTaskAction::LoadMissionLibrary);
+            if let Some(task) = &mut self.server_view.task {
+                task.restore_focus = None;
+                self.server_view.pending_focus = focus;
+            }
+        }
         let mut action = None;
         ui.add_enabled_ui(!busy, |ui| {
             if ui.button(tr("Refresh mission library")).clicked() {
@@ -61,21 +74,25 @@ impl Foxy {
                 self.server_view.mission_import_plan = None;
             }
             ui.horizontal_wrapped(|ui| {
+                let mut chosen = None;
                 if ui.button(tr("Choose mission file")).clicked()
                     && let Some(path) = agent_support::pick_file(|| {
                         FileDialog::new().add_filter(tr("Arma mission PBO"), &["pbo"]).pick_file()
                     })
                 {
-                    self.server_view.mission_import_path = path.display().to_string();
-                    self.server_view.mission_import_plan = None;
+                    chosen = Some(path);
                 }
                 if ui.button(tr("Choose mission folder")).clicked()
                     && let Some(path) = agent_support::pick_folder(|| FileDialog::new().pick_folder())
                 {
+                    chosen = Some(path);
+                }
+                let review = ui.button(tr("Review mission import")).clicked() || chosen.is_some();
+                if let Some(path) = chosen {
                     self.server_view.mission_import_path = path.display().to_string();
                     self.server_view.mission_import_plan = None;
                 }
-                if ui.button(tr("Review mission import")).clicked()
+                if review
                     && !self.server_view.mission_import_path.trim().is_empty()
                 {
                     action = Some(ServerTaskAction::PlanMissionImport(
@@ -147,7 +164,7 @@ impl Foxy {
                 .id_salt("mission-library-entries")
                 .max_height(240.0)
                 .min_scrolled_height(240.0)
-                .auto_shrink([false, false])
+                .auto_shrink([false, true])
                 .show(ui, |ui| {
                     for entry in &snapshot.entries {
                         ui.push_id(("mission-library", entry.mission_id.as_str()), |ui| {

@@ -55,9 +55,10 @@ impl Foxy {
         });
         if self.pending_game_space_switch.is_none() {
             self.poll_server_workspace_runtime(ui);
+            self.poll_server_deploy_status();
         }
         egui::Frame::NONE.inner_margin(12.0).show(ui, |ui| {
-            self.render_server_header(ui);
+            let header_action = self.render_server_header(ui);
             ui.add_space(8.0);
             self.render_server_tabs(ui);
             let page = self.server_view.page;
@@ -95,7 +96,7 @@ impl Foxy {
                     let anchor = ui
                         .add_enabled_ui(!busy, |ui| self.render_server_workspace_page(ui, page))
                         .inner;
-                    self.restore_server_workspace_focus(ui, anchor);
+                    self.restore_server_workspace_focus(ui, anchor, header_action);
                     if page_delta != 0.0 {
                         ui.scroll_with_delta(egui::vec2(0.0, page_delta));
                     }
@@ -124,7 +125,7 @@ impl Foxy {
             &[Overview, Tools]
         };
         if server_tabs(self, ui, &mut page, tabs, true) {
-            // A primary tab opens its first step, so Deployment starts with content, not activation.
+            // A primary tab opens its first step, so Deployment starts with the guided review.
             page = page.subpages().first().copied().unwrap_or(page);
         }
         let subpages = if self.server_view.selected.is_some() {
@@ -138,6 +139,7 @@ impl Foxy {
         }
         if page != self.server_view.page {
             self.server_view.status = None;
+            self.server_view.mission_library_requested = false;
         }
         self.server_view.page = page;
         ui.add_space(4.0);
@@ -145,7 +147,7 @@ impl Foxy {
         ui.add_space(4.0);
     }
 
-    fn render_server_header(&mut self, ui: &mut Ui) {
+    fn render_server_header(&mut self, ui: &mut Ui) -> Option<Response> {
         let card = self.server_card_frame();
         card.show(ui, |ui| {
             ui.set_min_width(ui.available_width());
@@ -164,25 +166,38 @@ impl Foxy {
                         &[("space", spaces::active_game_space().display_name)],
                     ),
                 );
-                return;
+                return None;
             };
             let name = editor.baseline.display_name.clone();
             let id = editor.baseline.id.clone();
-            let summary = server_summary_line(&editor.baseline.definition);
             let dirty = self.server_view.dirty();
+            let summary = if dirty {
+                tr("Other server actions unlock after you save or discard.")
+            } else {
+                server_summary_line(&editor.baseline.definition)
+            };
             let (label, tone) = self.server_runtime_badge(&id);
-            ui.horizontal_wrapped(|ui| {
-                ui.heading(name);
-                ui.add_space(8.0);
-                self.server_status_pill(ui, &label, tone).on_hover_text(tr(
-                    "Foxy reports only servers it started. Processes started outside Foxy are not tracked.",
-                ));
-                if dirty {
-                    self.server_status_pill(ui, &tr("Unsaved changes"), Tone::Warning);
-                }
-            });
+            let action = ui
+                .horizontal_wrapped(|ui| {
+                    ui.set_row_height(ui.spacing().interact_size.y);
+                    ui.heading(name);
+                    ui.add_space(8.0);
+                    self.server_status_pill(ui, &label, tone).on_hover_text(tr(
+                        "Foxy reports only servers it started. Processes started outside Foxy are not tracked.",
+                    ));
+                    if dirty {
+                        self.server_status_pill(ui, &tr("Unsaved changes"), Tone::Warning);
+                    } else if let Some((label, tone)) = self.server_deployment_badge() {
+                        self.server_status_pill(ui, &label, tone);
+                    }
+                    ui.add_space(8.0);
+                    self.render_server_header_actions(ui)
+                })
+                .inner;
             self.server_note(ui, summary);
-        });
+            action
+        })
+        .inner
     }
 
     fn render_server_workspace_feedback(&mut self, ui: &mut Ui) {
@@ -214,24 +229,10 @@ impl Foxy {
                 self.server_view.status = None;
             }
         }
+        self.render_server_deploy_result(ui);
         self.render_server_content_stage_status(ui);
         if self.server_view.migration_pending {
             self.server_callout(ui, Tone::Info, &tr("Legacy drafts are shown in the current schema. The next catalog save preserves a v1 backup and upgrades the catalog."), |_| {});
-        }
-        if self.server_view.dirty() {
-            let mut open_setup = false;
-            let on_setup = self.server_view.page == ServerPage::Setup;
-            self.server_callout(
-                ui,
-                Tone::Warning,
-                &tr("Save or discard draft changes before selecting another instance, reloading, or switching game spaces."),
-                |ui| {
-                    open_setup = !on_setup && ui.button(tr("Setup")).clicked();
-                },
-            );
-            if open_setup {
-                self.server_view.page = ServerPage::Setup;
-            }
         }
     }
 
@@ -256,7 +257,12 @@ impl Foxy {
         match page {
             Overview => {
                 if self.server_view.editor.is_some() {
-                    self.server_section(ui, |app, ui| app.render_server_next_steps(ui));
+                    if self.server_setup_incomplete() {
+                        remember(
+                            "server-header-actions",
+                            self.server_section(ui, |app, ui| app.render_server_checklist(ui)),
+                        );
+                    }
                     let lifecycle = if ui.available_width() >= 900.0 {
                         ui.columns(2, |columns| {
                             let (left, right) = columns.split_at_mut(1);
@@ -368,7 +374,11 @@ impl Foxy {
                     self.server_section(ui, |app, ui| app.render_server_reconciliation(ui)),
                 );
             }
-            Deployment => {
+            Deployment => remember(
+                "server-deploy-controls",
+                self.server_section(ui, |app, ui| app.render_server_deploy(ui)),
+            ),
+            Activation => {
                 remember(
                     "server-deployment-preparation-controls",
                     self.server_section(ui, |app, ui| app.render_server_deployment_preparation(ui)),
@@ -480,47 +490,6 @@ impl Foxy {
         });
     }
 
-    fn render_server_next_steps(&mut self, ui: &mut Ui) {
-        let Some(editor) = &self.server_view.editor else {
-            return;
-        };
-        let has_installation = editor.baseline.installation_id.is_some();
-        let recovery_required = self
-            .server_view
-            .activation_status
-            .as_ref()
-            .is_some_and(|status| status.recovery_required);
-        if has_installation && !recovery_required {
-            return;
-        }
-        ui.heading(tr("Next steps"));
-        ui.add_space(2.0);
-        if recovery_required {
-            let mut open = false;
-            self.server_callout(
-                ui,
-                Tone::Danger,
-                &tr("A deployment activation was interrupted and needs recovery before the server can start."),
-                |ui| open = ui.button(tr("Native deployment activation")).clicked(),
-            );
-            if open {
-                self.server_view.page = ServerPage::Deployment;
-            }
-        }
-        if !has_installation {
-            let mut open = false;
-            self.server_callout(
-                ui,
-                Tone::Warning,
-                &tr("No dedicated server installation is linked. Link an existing server folder or install one from Steam."),
-                |ui| open = ui.button(tr("Server installation")).clicked(),
-            );
-            if open {
-                self.server_view.page = ServerPage::Installation;
-            }
-        }
-    }
-
     fn render_server_empty_state(&mut self, ui: &mut Ui) {
         let empty = self
             .server_view
@@ -628,6 +597,7 @@ impl Foxy {
         &mut self,
         ui: &Ui,
         anchor: Option<(&'static str, Response)>,
+        header_action: Option<Response>,
     ) {
         if self.server_view.busy()
             || self.server_view.dialog.is_some()
@@ -637,10 +607,23 @@ impl Foxy {
         {
             return;
         }
+        if let Some(field) = self.server_view.refocus_field.take() {
+            self.server_view.pending_focus = None;
+            ui.memory_mut(|memory| memory.request_focus(field));
+            return;
+        }
         let Some(target) = self.server_view.pending_focus else {
             return;
         };
         if target == "server-add-trigger" {
+            return;
+        }
+        if anchor.is_none()
+            && matches!(target, "server-header-actions" | "server-lifecycle-controls")
+            && let Some(response) = header_action
+        {
+            response.request_focus();
+            self.server_view.pending_focus = None;
             return;
         }
         let response = anchor
@@ -729,12 +712,16 @@ fn server_tabs(
                     "Create named addon sets and manage their source folders.",
                 ),
                 Deployment if !primary => (
-                    "Native deployment activation",
-                    "Prepare and activate the reviewed runtime for this server.",
+                    "Review and deploy",
+                    "Review the saved settings and content, then deploy them in one step.",
                 ),
                 Deployment => (
                     "Deployment",
-                    "Acquire, verify and prepare the content used by a server runtime.",
+                    "Review and deploy this server, or run the detailed steps yourself.",
+                ),
+                Activation => (
+                    "Native deployment activation",
+                    "Prepare and activate the reviewed runtime for this server.",
                 ),
                 Content => (
                     "Server content",
@@ -855,7 +842,7 @@ mod tests {
         }
         assert_eq!(
             ServerPage::Deployment.subpages().first(),
-            Some(&ServerPage::Content)
+            Some(&ServerPage::Deployment)
         );
     }
 

@@ -12,6 +12,7 @@ pub(crate) enum ServerPage {
     Deployment,
     Content,
     Records,
+    Activation,
     Operations,
     Administration,
     Maintenance,
@@ -33,6 +34,7 @@ impl ServerPage {
             Self::Deployment => "Deployment",
             Self::Content => "Server content",
             Self::Records => "Deployment records",
+            Self::Activation => "Native deployment activation",
             Self::Operations => "Operations",
             Self::Administration => "Administration",
             Self::Maintenance => "Scheduled maintenance",
@@ -45,7 +47,7 @@ impl ServerPage {
         match self {
             Self::Installation | Self::Import | Self::Configuration => Self::Setup,
             Self::Profiles => Self::Addons,
-            Self::Content | Self::Records => Self::Deployment,
+            Self::Content | Self::Records | Self::Activation => Self::Deployment,
             Self::Administration | Self::Maintenance => Self::Operations,
             page => page,
         }
@@ -59,7 +61,12 @@ impl ServerPage {
                 Self::Import,
                 Self::Configuration,
             ],
-            Self::Deployment => &[Self::Content, Self::Records, Self::Deployment],
+            Self::Deployment => &[
+                Self::Deployment,
+                Self::Content,
+                Self::Records,
+                Self::Activation,
+            ],
             Self::Addons => &[Self::Addons, Self::Profiles],
             Self::Operations => &[Self::Operations, Self::Administration, Self::Maintenance],
             _ => &[],

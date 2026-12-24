@@ -508,6 +508,22 @@ pub(super) fn validate_entries(manifest: &ContentStageManifest) -> Result<(), Er
     Ok(())
 }
 
+/// Relative paths with the last modification time the file system reported.
+pub(super) type ModifiedTimes = Vec<(String, Option<SystemTime>)>;
+
+pub(super) fn list_sources(
+    sources: &[StageSource],
+    control: &ContentStageControl,
+) -> Result<(Vec<StageEntry>, ModifiedTimes), Error> {
+    control.start_phase(ContentStagePhase::Preparing, 0, 0);
+    let (entries, stamps) = scan_sources(sources, control, false)?;
+    let modified = stamps
+        .into_iter()
+        .map(|(path, stamp)| (path, stamp.modified))
+        .collect();
+    Ok((entries, modified))
+}
+
 pub(in crate::core::server) fn inspect_sources(
     sources: &[StageSource],
     control: &ContentStageControl,

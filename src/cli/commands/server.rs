@@ -12,6 +12,7 @@ mod deployment_activation;
 mod deployment_composition;
 mod deployment_preparation;
 mod deployment_records;
+mod guided_deployment;
 mod headless;
 mod installations;
 mod instances;

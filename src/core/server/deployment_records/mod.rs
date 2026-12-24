@@ -110,4 +110,4 @@ impl DeploymentRecordPlan {
 }
 
 #[cfg(all(test, any(windows, target_os = "linux")))]
-mod tests;
+pub(super) mod tests;

@@ -39,14 +39,14 @@ fn run_isolated(name: &str) -> bool {
     true
 }
 
-struct Fixture {
-    _root: tempfile::TempDir,
-    store: ServerStore,
-    id: ServerInstanceId,
+pub(in crate::core::server) struct Fixture {
+    pub _root: tempfile::TempDir,
+    pub store: ServerStore,
+    pub id: ServerInstanceId,
     claim: PathBuf,
 }
 
-fn fixture(space: &str) -> Fixture {
+pub(in crate::core::server) fn fixture(space: &str) -> Fixture {
     let root = tempfile::tempdir().unwrap();
     fs::write(root.path().join("games.json"), serde_json::json!({
         "active_game_space_id":"alpha", "last_opened_game_space_id":"alpha",
@@ -114,13 +114,13 @@ fn fixture(space: &str) -> Fixture {
     }
 }
 
-fn claim(f: &Fixture) {
+pub(in crate::core::server) fn claim(f: &Fixture) {
     assert_eq!(
         crate::core::tasks::db_process_lock::acquire(&f.claim),
         crate::core::tasks::db_process_lock::LockOutcome::Acquired
     );
 }
-fn release(f: &Fixture) {
+pub(in crate::core::server) fn release(f: &Fixture) {
     crate::core::tasks::db_process_lock::release_for(&f.claim).unwrap();
 }
 
