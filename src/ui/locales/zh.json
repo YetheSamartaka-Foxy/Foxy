@@ -2684,7 +2684,6 @@
     "Use Quick local check to compare your local content hashes and detect drift without rebuilding every stored hash.": "使用\"快速本地检查\"比较本地内容哈希并检测偏差，而无需重建每个存储的哈希。",
     "Quick local check.\nIt checks local files for integrity issues or changes.": "快速本地检查。\n它会检查本地文件是否存在完整性问题或变更。",
     "When an update is ready, open the update view to review changed mods, file counts, and total size before downloading.": "当更新就绪时，打开更新视图查看已更改的模组、文件数量和总大小，然后再下载。",
-    "Extra files in addon folders do not make a repository outdated. The update view lists files the server no longer publishes, and only an approved update removes them, with rollback protection.": "模组文件夹中的额外文件不会使仓库过时。更新视图会列出服务器不再发布的文件，只有经批准的更新才会移除它们，并提供回滚保护。",
     "If Review update targets appears after you click Update, the update would write through a linked folder. Check the Shared target paths, then choose Approve targets and continue update.": "如果点击“更新”后出现“检查更新目标”，说明更新将通过链接文件夹写入。请检查“共享目标”路径，然后选择“批准目标并继续更新”。",
     "If the server publishes no content, Foxy keeps your installed files. Use Review removal of retained files to remove them as a separate, confirmed step.": "如果服务器未发布任何内容，Foxy 会保留你已安装的文件。使用“检查保留文件的移除操作”可在单独确认的步骤中移除它们。",
     "Foxy prefers delta patches when available and automatically falls back to full file downloads if patch validation fails.": "Foxy 在可用时优先使用增量补丁，如果补丁验证失败则自动回退到完整文件下载。",

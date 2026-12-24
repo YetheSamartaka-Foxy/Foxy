@@ -1112,7 +1112,10 @@ async fn run_quick_scan_worker_repo(
     let mut has_updates = mods.iter().any(|m| m.needs_update);
 
     let skipped = (!can_produce_result && mods.is_empty()) || context.hash_evidence.is_incomplete();
-    if has_updates
+    let has_transfers = mods
+        .iter()
+        .any(|m| m.needs_update && !m.only_removes_files());
+    if has_transfers
         && already_eligible
         && let Ok(tree) = Tree::load(context.clone(), &normalized_repo_url).await
     {
@@ -1136,15 +1139,10 @@ async fn run_quick_scan_worker_repo(
         }
     }
     if has_updates {
-        let pending_mod_names: HashSet<String> = mods
-            .iter()
-            .filter(|m| m.needs_update)
-            .map(|m| m.name.to_lowercase())
-            .collect();
         let refreshed_files = refresh_patch_plan_metadata_for_pending_updates(
             context.clone(),
             &normalized_repo_url,
-            Some(&pending_mod_names),
+            &mods,
         )
         .await;
         if refreshed_files > 0 {
@@ -1325,7 +1323,13 @@ pub fn spawn_quick_local_scan_instances(
             let context = Arc::new(
                 (*context)
                     .clone()
-                    .with_operation_id(operation_id.as_str()),
+                    .with_operation_id(operation_id.as_str())
+                    // The saved repositories of this space decide which extra files may go.
+                    .with_manifest_cache(
+                        crate::core::utils::manifest_cache::ManifestCache::in_space(
+                            &crate::core::game::spaces::active_game_space_dir(),
+                        ),
+                    ),
             );
             let repo_total = repositories.len();
             let mut summary = PipelineSummary::new(

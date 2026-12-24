@@ -1032,7 +1032,7 @@ impl Foxy {
         let detail_size = (title_size - 2.0).max(13.0);
 
         Frame::NONE
-            .fill(self.color_widget_bg())
+            .fill(self.color_card_bg())
             .stroke(egui::Stroke::new(1.0, self.color_warn()))
             .corner_radius(CornerRadius::same(8))
             .inner_margin(Margin::same(10))
@@ -1049,7 +1049,7 @@ impl Foxy {
                 );
                 ui.label(
                     RichText::new(self.t(
-                        "Unexpected files do not belong in managed addons. Uncheck an addon to keep its extra files.",
+                        "Unexpected files do not belong in managed addons. Uncheck an addon to keep its extra files; Foxy will not offer them again.",
                     ))
                     .color(self.color_text_normal())
                     .size(detail_size),
@@ -2022,7 +2022,7 @@ fn cleanup_display_relative_path(addon_name: &str, full_path: &str) -> String {
     let segments: Vec<&str> = normalized.split('/').collect();
     if let Some(idx) = segments
         .iter()
-        .rposition(|segment| segment.to_lowercase() == addon_lower)
+        .position(|segment| segment.to_lowercase() == addon_lower)
         && idx + 1 < segments.len()
     {
         return segments[idx + 1..].join("/");
@@ -2255,5 +2255,18 @@ mod tests {
             cleanup_display_relative_path("@mod_01", "R:/Mods/Other/orphan.bin"),
             "orphan.bin"
         );
+    }
+
+    #[test]
+    fn an_addon_copied_into_itself_does_not_look_like_its_published_files() {
+        for path in [
+            "R:/Mods/RepoAlpha/@mod_01/@mod_01/addons/core.pbo",
+            "@mod_01/@mod_01/addons/core.pbo",
+        ] {
+            assert_eq!(
+                cleanup_display_relative_path("@mod_01", path),
+                "@mod_01/addons/core.pbo"
+            );
+        }
     }
 }

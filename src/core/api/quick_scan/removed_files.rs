@@ -1,11 +1,7 @@
 use super::super::*;
-use super::unexpected_files::{load_managed_local_paths, load_managed_local_paths_scoped};
+use super::removal_rules::record_cleanup_evidence_gap;
+use super::unexpected_files::load_managed_local_paths_scoped;
 use crate::core::db::params;
-
-enum ManagedPathExclusion {
-    AllRepositories,
-    Repository(i64),
-}
 
 pub(crate) fn preserve_removed_file_diffs(
     previous: &[ModDiffSummary],
@@ -43,31 +39,35 @@ pub(crate) fn preserve_removed_file_diffs(
     }
 }
 
-async fn removed_managed_file_candidates(
+/// A file its addon used to publish; the last manifest update dropped the link and kept the row.
+struct UnlinkedFile {
+    addon_id: i64,
+    addon_name: String,
+    local_path: String,
+    normalized: String,
+}
+
+async fn unlinked_files(
     context: &FoxyContext,
     repo_url: &str,
     mods: &[FoxyMod],
     enabled_overrides: Option<&HashMap<String, bool>>,
-    exclusion: ManagedPathExclusion,
-) -> Option<Vec<(i64, String, String, String, String)>> {
+) -> Option<Vec<UnlinkedFile>> {
     let prefix = format!("{}/", repo_url.trim_end_matches('/'));
     // The next byte after '/' bounds an indexed URL-prefix lookup.
     let upper_bound = format!("{}0", repo_url.trim_end_matches('/'));
     let rows = context
         .db()
         .query_all(
-            "SELECT f.name, f.remote_path, f.local_path FROM files f \
+            "SELECT f.remote_path, f.local_path FROM files f \
              WHERE f.remote_path >= ? AND f.remote_path < ? \
              AND NOT EXISTS (SELECT 1 FROM addon_files af WHERE af.file_id = f.id)",
             params![prefix, upper_bound],
         )
         .await
         .ok()?;
-    if rows.is_empty() {
-        return Some(Vec::new());
-    }
 
-    let mut candidates = Vec::new();
+    let mut unlinked = Vec::new();
     for row in rows {
         let remote_path = row.get_string("remote_path").ok()?;
         let local_path = row.get_string("local_path").ok()?;
@@ -85,26 +85,38 @@ async fn removed_managed_file_candidates(
         }) else {
             continue;
         };
-        candidates.push((
-            addon.id as i64,
-            addon.name.to_lowercase(),
-            row.get_string("name").ok()?,
+        unlinked.push(UnlinkedFile {
+            addon_id: addon.id as i64,
+            addon_name: addon.name.to_lowercase(),
             local_path,
             normalized,
-        ));
+        });
     }
-    if candidates.is_empty() {
-        return Some(Vec::new());
-    }
+    Some(unlinked)
+}
 
-    let managed_paths = match exclusion {
-        ManagedPathExclusion::AllRepositories => load_managed_local_paths(context).await?,
-        ManagedPathExclusion::Repository(repository_id) => {
-            load_managed_local_paths_scoped(context, Some(repository_id)).await?
-        }
+/// Normalized paths of formerly published files by addon id, whether or not they are still on disk.
+pub(super) async fn unlinked_file_paths(
+    context: &FoxyContext,
+    repo_url: &str,
+    mods: &[FoxyMod],
+    enabled_overrides: Option<&HashMap<String, bool>>,
+) -> Option<HashMap<i64, HashSet<String>>> {
+    let mut paths: HashMap<i64, HashSet<String>> = HashMap::new();
+    let Some(files) = unlinked_files(context, repo_url, mods, enabled_overrides).await else {
+        record_cleanup_evidence_gap(
+            context,
+            "Could not verify files removed from the published addon",
+        );
+        return None;
     };
-    candidates.retain(|(_, _, _, _, normalized)| !managed_paths.contains(normalized));
-    Some(candidates)
+    for file in files {
+        paths
+            .entry(file.addon_id)
+            .or_default()
+            .insert(file.normalized);
+    }
+    Some(paths)
 }
 
 pub(crate) async fn removed_managed_file_mod_names(
@@ -140,79 +152,29 @@ pub(crate) async fn removed_managed_file_mod_names(
         .iter()
         .filter_map(|row| FoxyMod::from_row(row).ok())
         .collect();
-    let Some(candidates) = removed_managed_file_candidates(
-        context,
-        repo_url,
-        &mods,
-        enabled_overrides,
-        ManagedPathExclusion::Repository(repo.id as i64),
-    )
-    .await
+    let Some(mut candidates) = unlinked_files(context, repo_url, &mods, enabled_overrides).await
     else {
         return HashSet::new();
     };
     if candidates.is_empty() {
         return HashSet::new();
     }
+    let Some(managed_paths) = load_managed_local_paths_scoped(context, Some(repo.id as i64)).await
+    else {
+        return HashSet::new();
+    };
+    candidates.retain(|file| !managed_paths.contains(&file.normalized));
     tokio::task::spawn_blocking(move || {
-        let mut names = HashSet::new();
-        for (_, addon_name, _, local_path, _) in candidates {
-            if matches!(std::fs::symlink_metadata(&local_path), Ok(meta) if meta.is_file()) {
-                names.insert(addon_name);
-            }
-        }
-        names
+        candidates
+            .into_iter()
+            .filter(|file| {
+                matches!(std::fs::symlink_metadata(&file.local_path), Ok(meta) if meta.is_file())
+            })
+            .map(|file| file.addon_name)
+            .collect()
     })
     .await
     .unwrap_or_default()
-}
-
-pub(super) async fn removed_managed_file_diffs(
-    context: &FoxyContext,
-    repo_url: &str,
-    mods: &[FoxyMod],
-    enabled_overrides: Option<&HashMap<String, bool>>,
-) -> Option<HashMap<i64, Vec<FileDiffSummary>>> {
-    let candidates = removed_managed_file_candidates(
-        context,
-        repo_url,
-        mods,
-        enabled_overrides,
-        ManagedPathExclusion::AllRepositories,
-    )
-    .await?;
-    if candidates.is_empty() {
-        return Some(HashMap::new());
-    }
-    tokio::task::spawn_blocking(move || {
-        let mut removed: HashMap<i64, Vec<FileDiffSummary>> = HashMap::new();
-        let mut seen = HashSet::new();
-        for (addon_id, _, name, local_path, normalized) in candidates {
-            if !seen.insert(normalized) {
-                continue;
-            }
-            match std::fs::symlink_metadata(&local_path) {
-                Ok(metadata) if metadata.is_file() => {
-                    removed.entry(addon_id).or_default().push(FileDiffSummary {
-                        name,
-                        needs_update: true,
-                        total_bytes: 0,
-                        changed_parts: 0,
-                        change_kind: FileDiffKind::Deleted,
-                    });
-                }
-                Ok(_) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => return None,
-            }
-        }
-        for files in removed.values_mut() {
-            files.sort_by(|left, right| left.name.cmp(&right.name));
-        }
-        Some(removed)
-    })
-    .await
-    .ok()?
 }
 
 #[cfg(test)]

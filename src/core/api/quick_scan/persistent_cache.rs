@@ -1,5 +1,9 @@
 use super::super::*;
+use crate::core::utils::content_hash::AddonFolderScan;
 use crate::core::utils::format::sanitize_log_path;
+
+/// Bump when `AddonFolderScan::files_hash` changes, so entries of the old format are discarded.
+const PERSISTENT_CACHE_FORMAT: u32 = 3;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub(super) struct AddonRootFingerprint {
@@ -80,12 +84,11 @@ pub(super) fn load_persistent_addon_hash_cache() -> HashMap<String, PersistentAd
 
     match serde_json::from_str::<PersistentAddonHashCacheFile>(&payload) {
         Ok(cache) => {
-            let current_format = crate::core::tasks::db_schema_version::CONTENT_HASH_FORMAT;
-            if cache.format != current_format {
+            if cache.format != PERSISTENT_CACHE_FORMAT {
                 info!(
                     "Persistent addon hash cache format {} != current {}; discarding {} entries (content-hash algorithm changed)",
                     cache.format,
-                    current_format,
+                    PERSISTENT_CACHE_FORMAT,
                     cache.entries.len()
                 );
                 return HashMap::new();
@@ -137,7 +140,7 @@ pub(super) fn save_persistent_addon_hash_cache(
         );
     }
     let file = PersistentAddonHashCacheFile {
-        format: crate::core::tasks::db_schema_version::CONTENT_HASH_FORMAT,
+        format: PERSISTENT_CACHE_FORMAT,
         entries: retained,
     };
     let payload = match serde_json::to_vec(&file) {
@@ -190,31 +193,28 @@ pub(super) fn save_persistent_addon_hash_cache(
     );
 }
 
-/// Compute both digests in one walk; `content_hash` is absent only when the folder cannot be walked.
+/// Compute both digests in one walk; `content_hash` and `scan` are absent only when the folder cannot be walked.
+#[derive(Default)]
 pub(super) struct AddonRootProbe {
     pub(super) fingerprint: AddonRootFingerprint,
     pub(super) content_hash: Option<String>,
+    pub(super) scan: Option<Arc<AddonFolderScan>>,
     pub(super) read_error: Option<String>,
 }
 
 pub(super) fn addon_root_fingerprint(path: &str) -> AddonRootProbe {
     let trimmed = path.trim();
     if trimmed.is_empty() {
-        return AddonRootProbe {
-            fingerprint: AddonRootFingerprint::default(),
-            content_hash: None,
-            read_error: None,
-        };
+        return AddonRootProbe::default();
     }
     let root = Path::new(trimmed);
     let metadata = match std::fs::metadata(root) {
         Ok(metadata) => metadata,
         Err(error) => {
             return AddonRootProbe {
-                fingerprint: AddonRootFingerprint::default(),
-                content_hash: None,
                 read_error: (error.kind() != std::io::ErrorKind::NotFound)
                     .then(|| error.to_string()),
+                ..Default::default()
             };
         }
     };
@@ -232,12 +232,12 @@ pub(super) fn addon_root_fingerprint(path: &str) -> AddonRootProbe {
     if !metadata.is_dir() {
         return AddonRootProbe {
             fingerprint,
-            content_hash: None,
-            read_error: None,
+            ..Default::default()
         };
     }
 
     let mut content_hash = None;
+    let mut scan = None;
     let mut read_error = None;
     match collect_addon_root_fingerprint_stats(root) {
         Ok(stats) => {
@@ -248,6 +248,7 @@ pub(super) fn addon_root_fingerprint(path: &str) -> AddonRootProbe {
             fingerprint.newest_relevant_file_modified_ns = stats.newest_relevant_file_modified_ns;
             fingerprint.layout_hash = stats.layout_hash;
             content_hash = Some(stats.content_hash);
+            scan = Some(stats.scan);
         }
         Err(err) => {
             read_error = Some(err.to_string());
@@ -261,11 +262,11 @@ pub(super) fn addon_root_fingerprint(path: &str) -> AddonRootProbe {
     AddonRootProbe {
         fingerprint,
         content_hash,
+        scan,
         read_error,
     }
 }
 
-#[derive(Default)]
 struct AddonRootFingerprintStats {
     relevant_file_count: u64,
     relevant_dir_count: u64,
@@ -273,6 +274,7 @@ struct AddonRootFingerprintStats {
     newest_relevant_file_modified_ns: u128,
     layout_hash: String,
     content_hash: String,
+    scan: Arc<AddonFolderScan>,
 }
 
 fn collect_addon_root_fingerprint_stats(root: &Path) -> std::io::Result<AddonRootFingerprintStats> {
@@ -289,12 +291,12 @@ fn collect_addon_root_fingerprint_stats(root: &Path) -> std::io::Result<AddonRoo
     }
 
     hasher.update(&(scan.file_entries.len() as u64).to_le_bytes());
-    for (relative_path, len, modified_ns) in &scan.file_entries {
-        aggregate_file_size = aggregate_file_size.saturating_add(*len);
-        newest_relevant_file_modified_ns = newest_relevant_file_modified_ns.max(*modified_ns);
-        hasher.update(relative_path.as_bytes());
-        hasher.update(&len.to_le_bytes());
-        hasher.update(&modified_ns.to_le_bytes());
+    for entry in &scan.file_entries {
+        aggregate_file_size = aggregate_file_size.saturating_add(entry.len);
+        newest_relevant_file_modified_ns = newest_relevant_file_modified_ns.max(entry.modified_ns);
+        hasher.update(entry.path.as_bytes());
+        hasher.update(&entry.len.to_le_bytes());
+        hasher.update(&entry.modified_ns.to_le_bytes());
     }
 
     Ok(AddonRootFingerprintStats {
@@ -303,7 +305,8 @@ fn collect_addon_root_fingerprint_stats(root: &Path) -> std::io::Result<AddonRoo
         aggregate_file_size,
         newest_relevant_file_modified_ns,
         layout_hash: crate::core::utils::content_hash::blake3_hex(hasher),
-        content_hash: scan.content_hash(root),
+        content_hash: scan.files_hash(root, |_| true),
+        scan: Arc::new(scan),
     })
 }
 
@@ -594,10 +597,11 @@ mod tests {
         std::fs::write(dir.path().join("two.pbo"), b"two").unwrap();
 
         let probe = addon_root_fingerprint(&dir.path().to_string_lossy());
-        let standalone =
-            crate::core::utils::content_hash::calculate_addon_folder_content_hash(dir.path())
-                .unwrap();
+        let standalone = crate::core::utils::content_hash::scan_addon_folder(dir.path())
+            .unwrap()
+            .files_hash(dir.path(), |_| true);
         assert_eq!(probe.content_hash.as_deref(), Some(standalone.as_str()));
+        assert_eq!(probe.scan.unwrap().file_entries.len(), 2);
         assert!(probe.fingerprint.content_fingerprint_ready);
     }
 

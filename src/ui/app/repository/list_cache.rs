@@ -956,6 +956,12 @@ impl Foxy {
             .map(|repo| repo.name.clone())
             .unwrap_or_default();
         if has_updates {
+            if self.download_finished_repo == Some(repo_index) {
+                self.download_finished = false;
+                self.download_finished_repo = None;
+                self.download_progress = None;
+            }
+            self.offer_listed_removals(repo_index);
             self.direct_download_update_view = false;
             self.update_modal_open = true;
             info!("Opened pending update modal for {}", repo_name);

@@ -384,12 +384,33 @@ fn path_string_is_network_share(raw: &str) -> bool {
 pub struct AddonFolderScan {
     pub dir_entries: Vec<String>,
 
-    pub file_entries: Vec<(String, u64, u128)>,
+    pub file_entries: Vec<AddonFileEntry>,
+}
+
+pub struct AddonFileEntry {
+    /// Relative to the addon root and normalized like every ownership comparison.
+    pub path: String,
+    /// The on-disk spelling, kept only where normalizing changed it.
+    pub spelling: Option<String>,
+    pub len: u64,
+    pub modified_ns: u128,
+}
+
+impl AddonFileEntry {
+    pub fn disk_path(&self) -> &str {
+        self.spelling.as_deref().unwrap_or(&self.path)
+    }
+
+    pub fn local_path(&self, root: &Path) -> String {
+        let mut path = root.to_path_buf();
+        path.extend(self.disk_path().split('/'));
+        path.to_string_lossy().into_owned()
+    }
 }
 
 pub fn scan_addon_folder(path: &Path) -> Result<AddonFolderScan, std::io::Error> {
     let profiled = crate::core::utils::profiling::FsTimer::start();
-    let mut file_entries: Vec<(String, u64, u128)> = Vec::new();
+    let mut file_entries: Vec<AddonFileEntry> = Vec::new();
     let mut dir_entries: Vec<String> = Vec::new();
     let mut pending_dirs: Vec<PathBuf> = vec![path.to_path_buf()];
 
@@ -399,10 +420,11 @@ pub fn scan_addon_folder(path: &Path) -> Result<AddonFolderScan, std::io::Error>
             let entry_path = entry.path();
             let file_type = entry.file_type()?;
             let entry_meta = entry.metadata()?;
-            let relative_path = match entry_path.strip_prefix(path) {
-                Ok(relative) => normalize_path(&relative.to_string_lossy()),
+            let relative = match entry_path.strip_prefix(path) {
+                Ok(relative) => relative.to_string_lossy(),
                 Err(_) => continue,
             };
+            let relative_path = normalize_path(&relative);
 
             if file_type.is_dir() {
                 pending_dirs.push(entry_path);
@@ -414,13 +436,23 @@ pub fn scan_addon_folder(path: &Path) -> Result<AddonFolderScan, std::io::Error>
                     .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
                     .map(|duration| duration.as_nanos())
                     .unwrap_or(0);
-                file_entries.push((relative_path, entry_meta.len(), modified_ns));
+                let spelling = if cfg!(windows) {
+                    relative.replace('\\', "/")
+                } else {
+                    relative.into_owned()
+                };
+                file_entries.push(AddonFileEntry {
+                    spelling: (spelling != relative_path).then_some(spelling),
+                    path: relative_path,
+                    len: entry_meta.len(),
+                    modified_ns,
+                });
             }
         }
     }
 
     dir_entries.sort();
-    file_entries.sort_by(|a, b| a.0.cmp(&b.0));
+    file_entries.sort_by(|a, b| a.path.cmp(&b.path));
     profiled.stop("dir_scan", (dir_entries.len() + file_entries.len()) as u64);
     Ok(AddonFolderScan {
         dir_entries,
@@ -442,11 +474,37 @@ impl AddonFolderScan {
         }
 
         hasher.update(&(self.file_entries.len() as u64).to_le_bytes());
-        for (relative_path, len, modified_ns) in &self.file_entries {
-            hasher.update(relative_path.as_bytes());
-            hasher.update(&len.to_le_bytes());
-            hasher.update(&modified_ns.to_le_bytes());
+        for entry in &self.file_entries {
+            hasher.update(entry.path.as_bytes());
+            hasher.update(&entry.len.to_le_bytes());
+            hasher.update(&entry.modified_ns.to_le_bytes());
         }
+
+        blake3_hex(hasher)
+    }
+
+    pub fn lists_file(&self, relative_path: &str) -> bool {
+        self.file_entries
+            .binary_search_by(|entry| entry.path.as_str().cmp(relative_path))
+            .is_ok()
+    }
+
+    /// Fingerprint of the files `include` accepts, stored as the quick-scan addon baseline.
+    /// Folders are left out: removing a file and its emptied folder restores the previous value.
+    pub fn files_hash(&self, root: &Path, include: impl Fn(&AddonFileEntry) -> bool) -> String {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"FOXY_ADDON_FOLDER_HASH_V4");
+        hasher.update(normalize_path(&root.to_string_lossy()).as_bytes());
+
+        let mut files = 0u64;
+        for entry in self.file_entries.iter().filter(|entry| include(entry)) {
+            files += 1;
+            hasher.update(&(entry.path.len() as u64).to_le_bytes());
+            hasher.update(entry.path.as_bytes());
+            hasher.update(&entry.len.to_le_bytes());
+            hasher.update(&entry.modified_ns.to_le_bytes());
+        }
+        hasher.update(&files.to_le_bytes());
 
         blake3_hex(hasher)
     }
@@ -732,6 +790,80 @@ mod tests {
 
         let hash = calculate_addon_folder_content_hash(dir.path()).unwrap();
         assert_eq!(hash.len(), 32);
+    }
+
+    fn scan_of(files: &[(&str, u64, u128)]) -> AddonFolderScan {
+        AddonFolderScan {
+            dir_entries: vec!["addons".into(), "keys".into()],
+            file_entries: files
+                .iter()
+                .map(|(path, len, modified_ns)| AddonFileEntry {
+                    path: (*path).into(),
+                    spelling: None,
+                    len: *len,
+                    modified_ns: *modified_ns,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn whole_folder_hash_still_matches_values_saved_by_released_versions() {
+        let scan = scan_of(&[
+            ("addons/core.pbo", 4096, 1_700_000_000_123_456_700),
+            ("keys/mod_01.bikey", 17, 1_700_000_000_000_000_000),
+        ]);
+        // Computed outside this code from the byte layout of the 1.3.0 development builds.
+        assert_eq!(
+            scan.content_hash(Path::new("r:/mods/repoalpha/@mod_01")),
+            "BB4AD8AF07ACF7591B3F8A64BB1C2145"
+        );
+    }
+
+    #[test]
+    fn files_hash_follows_only_the_accepted_files() {
+        let root = Path::new("r:/mods/repoalpha/@mod_01");
+        let published = scan_of(&[("addons/core.pbo", 4, 1)]).files_hash(root, |_| true);
+        let mut with_extra = scan_of(&[("addons/core.pbo", 4, 1), ("extra.pbo", 9, 2)]);
+        assert_ne!(with_extra.files_hash(root, |_| true), published);
+        let accepts = |entry: &AddonFileEntry| entry.path != "extra.pbo";
+        assert_eq!(with_extra.files_hash(root, accepts), published);
+        with_extra.dir_entries.push("empty".into());
+        assert_eq!(with_extra.files_hash(root, accepts), published);
+
+        for changed in [
+            ("addons/other.pbo", 4, 1),
+            ("addons/core.pbo", 5, 1),
+            ("addons/core.pbo", 4, 2),
+        ] {
+            assert_ne!(scan_of(&[changed]).files_hash(root, |_| true), published);
+        }
+        assert_ne!(
+            scan_of(&[("addons/core.pbo", 4, 1)])
+                .files_hash(Path::new("r:/mods/repoalpha/@mod_02"), |_| true),
+            published
+        );
+    }
+
+    #[test]
+    fn folder_scan_keeps_the_spelling_needed_to_find_the_file_again() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("Addons")).unwrap();
+        let file = dir.path().join("Addons").join("Core.PBO");
+        std::fs::write(&file, b"content").unwrap();
+        std::fs::write(dir.path().join("plain.txt"), b"content").unwrap();
+
+        let scan = scan_addon_folder(dir.path()).unwrap();
+        let entry = scan
+            .file_entries
+            .iter()
+            .find(|entry| entry.path.eq_ignore_ascii_case("addons/core.pbo"))
+            .unwrap();
+        assert_eq!(entry.path, normalize_path("Addons/Core.PBO"));
+        assert_eq!(entry.disk_path(), "Addons/Core.PBO");
+        assert_eq!(entry.local_path(dir.path()), file.to_string_lossy());
+        assert!(scan.lists_file(&entry.path) && scan.lists_file("plain.txt"));
+        assert!(!scan.lists_file("addons") && !scan.lists_file("missing.txt"));
     }
 
     #[test]

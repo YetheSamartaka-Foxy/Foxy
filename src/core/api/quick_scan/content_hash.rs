@@ -1,18 +1,31 @@
 use super::super::fs_watcher::normalize_path_for_match;
 use super::super::logging::CONTENT_HASH_PERSIST_LOG_INTERVAL;
 use super::super::*;
+use super::folder_review::managed_files_hash;
+use super::unexpected_files::{
+    load_managed_local_paths, record_unreadable_folder, unowned_entries,
+};
 use crate::core::db::{DbValue, FoxyDb};
 use crate::core::tasks::init_database::bulk_write_rows_for;
+use crate::core::utils::content_hash::scan_addon_folder;
 use crate::core::utils::format::sanitize_log_path_str;
 
 pub(super) fn calculate_fast_file_content_hash(path: &str) -> Result<String, std::io::Error> {
     crate::core::utils::content_hash::fast_file_content_hash(path)
 }
 
-pub(super) fn calculate_fast_addon_folder_content_hash(
-    path: &str,
-) -> Result<String, std::io::Error> {
-    crate::core::utils::content_hash::calculate_addon_folder_content_hash(Path::new(path))
+/// `None` when the folder does not exist.
+fn managed_folder_hash(
+    root: &str,
+    managed_local_paths: &HashSet<String>,
+) -> std::io::Result<Option<String>> {
+    match std::fs::metadata(root) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        found => found?,
+    };
+    let scan = scan_addon_folder(Path::new(root))?;
+    let unowned = unowned_entries(&scan, root, managed_local_paths);
+    Ok(Some(managed_files_hash(root, &scan, &unowned)))
 }
 
 fn calculate_compound_content_hash(ordered_hashes: &[(i64, String)]) -> String {
@@ -456,29 +469,20 @@ async fn refresh_content_hashes_for_tree_started(
     let file_persist_elapsed = file_persist_started.elapsed();
 
     let addons_to_refresh = addon_indices_to_refresh(tree, file_scope);
-    let addon_names = addons_to_refresh
-        .iter()
-        .filter_map(|index| tree.mods.get(*index))
-        .filter(|addon| addon.enabled)
-        .map(|addon| addon.name.to_lowercase())
-        .collect();
-    let unexpected_by_mod = super::unexpected_files::collect_unexpected_files_for_repo_mods(
-        context.clone(),
-        repo_url,
-        &addon_names,
-        None,
-    )
-    .await;
+    let Some(managed_local_paths) = load_managed_local_paths(&context).await else {
+        return false;
+    };
     if context.hash_evidence.is_incomplete() {
         return false;
     }
+    let managed_local_paths = Arc::new(managed_local_paths);
     let addon_hash_started = Instant::now();
     let mut addon_content_hash_by_idx: HashMap<usize, String> = HashMap::new();
     let mut addons_with_content_hash = 0usize;
     let mut addon_hash_failures = 0usize;
     let mut addons_with_missing_expected_files = 0usize;
 
-    let mut addon_paths_to_hash: HashMap<String, String> = HashMap::new();
+    let mut folders_to_hash: HashMap<String, (String, bool)> = HashMap::new();
     for addon_node in &tree.mod_nodes {
         let Some(addon) = tree.mods.get(addon_node.mod_idx) else {
             continue;
@@ -486,13 +490,14 @@ async fn refresh_content_hashes_for_tree_started(
         if !addons_to_refresh.contains(&addon_node.mod_idx) {
             continue;
         }
-        let addon_path = addon.local_path.trim().to_string();
+        let addon_path = addon.local_path.trim();
         if addon_path.is_empty() {
             continue;
         }
-        addon_paths_to_hash
-            .entry(normalize_path_for_match(&addon_path))
-            .or_insert(addon_path);
+        folders_to_hash
+            .entry(normalize_path_for_match(addon_path))
+            .or_insert_with(|| (addon_path.to_string(), false))
+            .1 |= addon.enabled;
     }
     let addon_concurrency = if storage_is_rotational {
         2
@@ -500,50 +505,41 @@ async fn refresh_content_hashes_for_tree_started(
         cpu_budget.clamp(2, 16)
     };
     let addon_semaphore = Arc::new(Semaphore::new(addon_concurrency));
-    let mut addon_join_set: JoinSet<(String, Option<String>)> = JoinSet::new();
-    for (path_key, addon_path) in addon_paths_to_hash {
+    let mut addon_join_set: JoinSet<(String, String, bool, std::io::Result<Option<String>>)> =
+        JoinSet::new();
+    for (path_key, (addon_path, enabled)) in folders_to_hash {
         let sem = addon_semaphore.clone();
+        let managed_local_paths = managed_local_paths.clone();
         addon_join_set.spawn(async move {
             let _permit = sem.acquire_owned().await.ok();
-            let addon_path_for_task = addon_path.clone();
-            let hash = match tokio::task::spawn_blocking(move || {
-                calculate_fast_addon_folder_content_hash(&addon_path_for_task)
+            let root = addon_path.clone();
+            let hash = tokio::task::spawn_blocking(move || {
+                managed_folder_hash(&root, &managed_local_paths)
             })
             .await
-            {
-                Ok(Ok(h)) => Some(h),
-                Ok(Err(err)) => {
-                    debug!(
-                        "Content hash calculation failed for {}: {}",
-                        addon_path, err
-                    );
-                    None
-                }
-                Err(err) => {
-                    warn!(
-                        "Content hash task panicked for {}: {}",
-                        sanitize_log_path_str(&addon_path),
-                        err
-                    );
-                    None
-                }
-            };
-            (path_key, hash)
+            .unwrap_or_else(|err| Err(std::io::Error::other(err)));
+            (path_key, addon_path, enabled, hash)
         });
     }
     let mut addon_hash_by_path: HashMap<String, String> = HashMap::new();
     while let Some(result) = addon_join_set.join_next().await {
         match result {
-            Ok((path_key, hash)) => {
-                if hash.is_none() {
-                    addon_hash_failures += 1;
-                }
-                addon_hash_by_path.insert(path_key, hash.unwrap_or_default());
+            Ok((path_key, _, _, Ok(Some(hash)))) => {
+                addon_hash_by_path.insert(path_key, hash);
             }
-            Err(_) => {
-                addon_hash_failures += 1;
+            Ok((_, addon_path, true, Err(err))) => {
+                debug!(
+                    "Content hash calculation failed for {}: {}",
+                    sanitize_log_path_str(&addon_path),
+                    err
+                );
+                record_unreadable_folder(&context, &addon_path);
             }
+            _ => addon_hash_failures += 1,
         }
+    }
+    if context.hash_evidence.is_incomplete() {
+        return false;
     }
 
     for addon_node in &tree.mod_nodes {
@@ -564,13 +560,6 @@ async fn refresh_content_hashes_for_tree_started(
             .get(&path_key)
             .cloned()
             .unwrap_or_default();
-        if let Some(extras) = unexpected_by_mod.get(&addon.name) {
-            info!(
-                "Preserved extra files in folder baseline: files={} extras_require_update=false op_id={}",
-                extras.len(),
-                context.operation_id().unwrap_or("none"),
-            );
-        }
 
         // Do not cache a baseline that omits a verified manifest file: it would
         // hide the missing file. Pending files already differ by tree checksum.
@@ -717,110 +706,6 @@ async fn refresh_content_hashes_for_tree_started(
         );
     }
     true
-}
-
-/// Recompute and persist folder content hashes for specific addons (and their repository rollup),
-/// e.g. after empty cleanup subdirectories are pruned post-commit or when user-kept extras settle.
-pub(crate) async fn refresh_addon_folder_content_hashes_for_mods(
-    context: Arc<FoxyContext>,
-    repo_url: &str,
-    addon_names_lower: &HashSet<String>,
-) -> bool {
-    if addon_names_lower.is_empty() {
-        return true;
-    }
-    let tree = match Tree::load(context.clone(), repo_url).await {
-        Ok(tree) => tree,
-        Err(err) => {
-            warn!(
-                "Failed to load tree to refresh addon folder content hashes for {}: {}",
-                repo_url, err
-            );
-            return false;
-        }
-    };
-    let db = context.db();
-    let mut addon_content_hash_by_idx: HashMap<usize, String> = HashMap::new();
-    let mut mod_updates: Vec<FoxyMod> = Vec::new();
-    for addon_node in &tree.mod_nodes {
-        let Some(addon) = tree.mods.get(addon_node.mod_idx) else {
-            continue;
-        };
-        if !addon.enabled || !addon_names_lower.contains(&addon.name.to_lowercase()) {
-            continue;
-        }
-        let addon_path = addon.local_path.trim().to_string();
-        if addon_path.is_empty() {
-            continue;
-        }
-        let path_for_hash = addon_path.clone();
-        let hash = tokio::task::spawn_blocking(move || {
-            calculate_fast_addon_folder_content_hash(&path_for_hash)
-        })
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .unwrap_or_default();
-
-        let masks_missing_file = addon_node.files.iter().any(|&file_idx| {
-            tree.files.get(file_idx).is_none_or(|f| {
-                let present = !f.local_content_hash.is_empty() || local_file_present(&f.local_path);
-                baseline_would_mask_missing_file(present, &f.local_checksum, &f.remote_checksum)
-            })
-        });
-        let hash = if masks_missing_file {
-            String::new()
-        } else {
-            hash
-        };
-        addon_content_hash_by_idx.insert(addon_node.mod_idx, hash.clone());
-        if hash != addon.local_content_hash {
-            let mut updated = addon.clone();
-            updated.local_content_hash = hash;
-            mod_updates.push(updated);
-        }
-    }
-
-    if !mod_updates.is_empty() && !persist_mod_content_hashes(&db, repo_url, &mod_updates).await {
-        return false;
-    }
-
-    let mut repo_updates: Vec<FoxyRepository> = Vec::new();
-    for repo_node in &tree.repo_nodes {
-        let Some(repo) = tree.repositories.get(repo_node.repo_idx) else {
-            continue;
-        };
-        let mut ordered_hashes: Vec<(i64, String)> = Vec::new();
-        let mut all_addons_hashed = true;
-        for addon_idx in &repo_node.mods {
-            let Some(addon) = tree.mods.get(*addon_idx) else {
-                continue;
-            };
-            if !addon.enabled {
-                continue;
-            }
-            let addon_hash = addon_content_hash_by_idx
-                .get(addon_idx)
-                .cloned()
-                .unwrap_or_else(|| addon.local_content_hash.clone());
-            if addon_hash.is_empty() {
-                all_addons_hashed = false;
-                break;
-            }
-            ordered_hashes.push((addon.data_order, addon_hash));
-        }
-        let repo_content_hash = if all_addons_hashed {
-            calculate_compound_content_hash(&ordered_hashes)
-        } else {
-            String::new()
-        };
-        if repo_content_hash != repo.local_content_hash {
-            let mut updated = repo.clone();
-            updated.local_content_hash = repo_content_hash;
-            repo_updates.push(updated);
-        }
-    }
-    repo_updates.is_empty() || persist_repo_content_hashes(&db, repo_url, &repo_updates).await
 }
 
 #[cfg(test)]

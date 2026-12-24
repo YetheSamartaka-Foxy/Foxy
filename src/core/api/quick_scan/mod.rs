@@ -4,10 +4,12 @@ mod diff;
 mod diff_addon_hash;
 mod diff_file_resolution;
 mod file_state;
+mod folder_review;
 mod local_path_preflight;
 mod pending_updates;
 mod persistent_cache;
 mod readiness;
+mod removal_rules;
 mod removed_files;
 mod shared_cache;
 mod unexpected_files;
@@ -23,8 +25,8 @@ pub use worker::{
 pub(crate) use worker::{RemoteFreshness, remote_freshness};
 
 pub(crate) use content_hash::{
-    refresh_addon_folder_content_hashes_for_mods, refresh_content_hashes_for_file_ids,
-    refresh_content_hashes_for_repository, refresh_content_hashes_for_tree_files,
+    refresh_content_hashes_for_file_ids, refresh_content_hashes_for_repository,
+    refresh_content_hashes_for_tree_files,
 };
 pub(crate) use diff::{
     PreHashedFiles, quick_local_change_diff, quick_local_change_diff_with_prehashed,
@@ -55,6 +57,7 @@ pub(super) use readiness::{
     StartupQuickScanEligibility, batch_eligible_repos, launch_quick_scan_repo_eligible_joined,
     launch_quick_scan_repo_startup_eligibility,
 };
+pub(super) use removal_rules::keep_unowned_files;
 pub(super) use removed_files::{preserve_removed_file_diffs, removed_managed_file_mod_names};
 #[cfg(test)]
 pub(super) use unexpected_files::delete_unexpected_local_files;

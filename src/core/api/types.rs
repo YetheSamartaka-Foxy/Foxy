@@ -35,6 +35,18 @@ pub struct ModDiffSummary {
     pub files: Vec<FileDiffSummary>,
 }
 
+impl ModDiffSummary {
+    /// Nothing to transfer or plan: every pending change is a file to remove.
+    pub fn only_removes_files(&self) -> bool {
+        let mut pending = self
+            .files
+            .iter()
+            .filter(|file| file.needs_update)
+            .peekable();
+        pending.peek().is_some() && pending.all(|file| file.change_kind == FileDiffKind::Deleted)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct QuickScanResult {
     pub repo_url: String,
@@ -221,5 +233,28 @@ mod tests {
         .unwrap();
 
         assert_eq!(summary.change_kind, FileDiffKind::Modified);
+    }
+
+    #[test]
+    fn only_removes_files_needs_at_least_one_removal_and_no_transfer() {
+        let file = |needs_update, change_kind| FileDiffSummary {
+            name: "addons/main.pbo".into(),
+            needs_update,
+            total_bytes: 0,
+            changed_parts: 0,
+            change_kind,
+        };
+        let addon = |files| ModDiffSummary {
+            name: "@mod_01".into(),
+            needs_update: true,
+            total_bytes: 0,
+            files,
+        };
+        let removal = || file(true, FileDiffKind::Deleted);
+        assert!(addon(vec![removal(), file(false, FileDiffKind::Modified)]).only_removes_files());
+        assert!(!addon(vec![removal(), file(true, FileDiffKind::Modified)]).only_removes_files());
+        assert!(!addon(vec![file(false, FileDiffKind::Deleted)]).only_removes_files());
+        // An addon that differs without a file list still has something to fetch.
+        assert!(!addon(Vec::new()).only_removes_files());
     }
 }

@@ -2684,7 +2684,6 @@
     "Use Quick local check to compare your local content hashes and detect drift without rebuilding every stored hash.": "すべての保存済みハッシュを再構築せずにローカルコンテンツハッシュを比較してドリフトを検出するには「クイックローカルチェック」を使用してください。",
     "Quick local check.\nIt checks local files for integrity issues or changes.": "クイックローカルチェック。\nローカルファイルの整合性の問題や変更を確認します。",
     "When an update is ready, open the update view to review changed mods, file counts, and total size before downloading.": "更新の準備ができたら、更新画面を開いて変更されたMod、ファイル数、合計サイズをダウンロード前に確認してください。",
-    "Extra files in addon folders do not make a repository outdated. The update view lists files the server no longer publishes, and only an approved update removes them, with rollback protection.": "アドオンフォルダー内の余分なファイルがあっても、リポジトリは古いと判定されません。更新ビューにはサーバーが公開しなくなったファイルが一覧表示され、承認した更新だけがロールバック保護付きでそれらを削除します。",
     "If Review update targets appears after you click Update, the update would write through a linked folder. Check the Shared target paths, then choose Approve targets and continue update.": "「更新」をクリックした後に「更新先を確認」が表示された場合、更新はリンクされたフォルダーを通じて書き込みます。「共有対象」のパスを確認してから、「更新先を承認して更新を続行」を選んでください。",
     "If the server publishes no content, Foxy keeps your installed files. Use Review removal of retained files to remove them as a separate, confirmed step.": "サーバーがコンテンツを公開していない場合、Foxy はインストール済みのファイルを保持します。削除するには、別の確認手順として「保持ファイルの削除を確認」を使います。",
     "Foxy prefers delta patches when available and automatically falls back to full file downloads if patch validation fails.": "Foxy はデルタパッチが利用可能な場合に優先し、パッチの検証に失敗した場合は自動的にファイル全体のダウンロードにフォールバックします。",

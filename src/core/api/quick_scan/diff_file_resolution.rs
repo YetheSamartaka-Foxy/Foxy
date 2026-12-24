@@ -7,7 +7,6 @@ use super::db_helpers::{
 use super::diff_addon_hash::AddonHashResult;
 use super::file_state::{LocalFileState, resolve_local_file_state};
 use super::shared_cache::QuickScanSharedCache;
-use super::unexpected_files::{load_managed_local_paths, scan_unexpected_local_files_for_mod};
 use crate::core::api::FileDiffKind;
 use crate::core::db::{DbValue, FoxyDb};
 
@@ -25,8 +24,6 @@ pub(super) struct DiffComputeResult {
     pub missing_files: usize,
     pub size_mismatch_files: usize,
     pub content_mismatch_files: usize,
-    pub unexpected_files: usize,
-    pub addons_with_unexpected_files: usize,
 }
 
 fn inferred_patch_bytes_from_part_stats(
@@ -327,15 +324,12 @@ pub(super) async fn compute_file_diffs(
     let mut size_mismatch_files = 0usize;
     let mut content_mismatch_files = 0usize;
     let mut local_drift_addons = HashSet::new();
-    let mut unexpected_files = 0usize;
-    let mut addons_with_unexpected_files = 0usize;
     let mut addons_content_mismatch = Vec::new();
     let mut addons_needing_tree_hash = Vec::new();
     let mut addons_with_updates = 0usize;
     let mut files_needing_tree_verify: HashSet<u64> = HashSet::new();
     let mut clean_hash_updates: Vec<FoxyMod> = Vec::new();
     let mut file_fallback_elapsed = Duration::default();
-    let mut managed_local_paths = None;
 
     for m in mods {
         let is_enabled = mod_enabled_overrides
@@ -659,47 +653,17 @@ pub(super) async fn compute_file_diffs(
             }
         }
 
-        let unexpected_local_files =
-            if addon_content_mismatch && mod_files.is_empty() && !addon_tree_mismatch {
-                let expected_local_paths = match &managed_local_paths {
-                    Some(paths) => Arc::clone(paths),
-                    None => {
-                        let paths = Arc::new(load_managed_local_paths(&context).await?);
-                        managed_local_paths = Some(paths.clone());
-                        paths
-                    }
-                };
-                if expected_local_paths.is_empty() {
-                    Vec::new()
-                } else {
-                    scan_unexpected_local_files_for_mod(&context, mod_path, expected_local_paths)
-                        .await?
-                }
-            } else {
-                Vec::new()
-            };
-        if !unexpected_local_files.is_empty() {
-            unexpected_files += unexpected_local_files.len();
-            addons_with_unexpected_files += 1;
-            info!(
-                "Quick scan found {} unexpected local files for repo={} addon={}",
-                unexpected_local_files.len(),
-                repo_url,
-                m.name
-            );
-        }
-
         let addon_needs_update = !mod_files.is_empty();
         if addon_needs_update && total_bytes == 0 && addon_tree_mismatch {
             total_bytes = expected_bytes;
         }
 
         if addon_needs_update {
-            if addon_content_mismatch && unexpected_local_files.is_empty() {
+            if addon_content_mismatch {
                 addons_needing_tree_hash.push(m.name.clone());
             }
             debug!(
-                "Addon mismatch detected during quick scan: repo={} addon={} local_tree_checksum={} remote_tree_checksum={} stored_content_hash={} current_content_hash={} mismatched_files={} unexpected_files={} expected_bytes={} deep_scan={}",
+                "Addon mismatch detected during quick scan: repo={} addon={} local_tree_checksum={} remote_tree_checksum={} stored_content_hash={} current_content_hash={} mismatched_files={} expected_bytes={} deep_scan={}",
                 repo_url,
                 m.name,
                 m.local_checksum,
@@ -707,7 +671,6 @@ pub(super) async fn compute_file_diffs(
                 m.local_content_hash,
                 addon_current_content_hash,
                 mod_files.len(),
-                unexpected_local_files.len(),
                 expected_bytes,
                 deep_scan_addon
             );
@@ -753,8 +716,6 @@ pub(super) async fn compute_file_diffs(
         missing_files,
         size_mismatch_files,
         content_mismatch_files,
-        unexpected_files,
-        addons_with_unexpected_files,
     })
 }
 
@@ -1110,6 +1071,7 @@ mod tests {
                 exists: true,
                 content_hash: "UNCHANGED_FOLDER".to_string(),
                 read_error: None,
+                scan: None,
             },
         );
         let addon_hash = AddonHashResult {

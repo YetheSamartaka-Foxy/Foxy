@@ -366,7 +366,7 @@ impl Foxy {
                     "Use Recheck repository integrity when you need a full remote fetch and complete hash recalculation after major local changes or suspected corruption.",
                     "Periodically check repository metadata in Application settings looks for updates every 30 minutes while Foxy is idle. It never starts a download.",
                     "When an update is ready, open the update view to review changed mods, file counts, and total size before downloading.",
-                    "Extra files in addon folders do not make a repository outdated. The update view lists files the server no longer publishes, and only an approved update removes them, with rollback protection.",
+                    "Files in an addon folder that the repository does not publish, such as leftovers from older versions or files you added, are offered for removal. The update view lists them, and the update removes them with rollback protection. Uncheck an addon there to keep its extra files; Foxy will not offer them again.",
                     "If Review update targets appears after you click Update, the update would write through a linked folder. Check the Shared target paths, then choose Approve targets and continue update.",
                     "If the server publishes no content, Foxy keeps your installed files. Use Review removal of retained files to remove them as a separate, confirmed step.",
                     "Foxy prefers delta patches when available and automatically falls back to full file downloads if patch validation fails.",

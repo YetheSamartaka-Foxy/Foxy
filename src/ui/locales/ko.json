@@ -2684,7 +2684,6 @@
     "Use Quick local check to compare your local content hashes and detect drift without rebuilding every stored hash.": "저장된 모든 해시를 재빌드하지 않고 로컬 콘텐츠 해시를 비교하고 변화를 감지하려면 빠른 로컬 검사를 사용하세요.",
     "Quick local check.\nIt checks local files for integrity issues or changes.": "빠른 로컬 검사.\n로컬 파일의 무결성 문제나 변경 사항을 확인합니다.",
     "When an update is ready, open the update view to review changed mods, file counts, and total size before downloading.": "업데이트 준비가 되면 업데이트 화면을 열어 다운로드 전에 변경된 모드, 파일 수 및 전체 크기를 검토하세요.",
-    "Extra files in addon folders do not make a repository outdated. The update view lists files the server no longer publishes, and only an approved update removes them, with rollback protection.": "애드온 폴더의 추가 파일 때문에 리포지토리가 오래된 상태가 되지는 않습니다. 업데이트 보기에는 서버가 더 이상 게시하지 않는 파일이 표시되며, 승인된 업데이트만 롤백 보호와 함께 이 파일을 제거합니다.",
     "If Review update targets appears after you click Update, the update would write through a linked folder. Check the Shared target paths, then choose Approve targets and continue update.": "'업데이트'를 클릭한 뒤 '업데이트 대상 검토'가 나타나면 업데이트가 연결된 폴더를 통해 쓰게 됩니다. '공유 대상' 경로를 확인한 다음 '대상을 승인하고 업데이트 계속'을 선택하세요.",
     "If the server publishes no content, Foxy keeps your installed files. Use Review removal of retained files to remove them as a separate, confirmed step.": "서버가 콘텐츠를 게시하지 않으면 Foxy는 설치된 파일을 유지합니다. 별도의 확인 단계로 제거하려면 '보존된 파일 제거 검토'를 사용하세요.",
     "Foxy prefers delta patches when available and automatically falls back to full file downloads if patch validation fails.": "Foxy는 사용 가능한 경우 델타 패치를 선호하며 패치 검증이 실패하면 자동으로 전체 파일 다운로드로 대체됩니다.",

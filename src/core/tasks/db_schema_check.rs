@@ -288,6 +288,7 @@ mod tests {
             "subfiles",
             "repository_addons",
             "addon_files",
+            "kept_files",
             "download_target_file",
             "download_target_file_part",
             "download_patch_file",

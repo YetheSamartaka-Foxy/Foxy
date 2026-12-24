@@ -1,5 +1,6 @@
 mod actions;
 mod addons;
+mod cleanup_choices;
 pub(crate) mod game_space_overview;
 mod join_preflight;
 mod linked_targets;

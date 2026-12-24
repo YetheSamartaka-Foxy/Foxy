@@ -196,8 +196,16 @@ pub(crate) async fn collect_repo_download_targets(
 pub(crate) async fn refresh_patch_plan_metadata_for_pending_updates(
     context: Arc<FoxyContext>,
     repository_url: &str,
-    allowed_mod_names: Option<&HashSet<String>>,
+    mods: &[ModDiffSummary],
 ) -> usize {
+    let transfer_names: HashSet<String> = mods
+        .iter()
+        .filter(|addon| addon.needs_update && !addon.only_removes_files())
+        .map(|addon| addon.name.to_lowercase())
+        .collect();
+    if transfer_names.is_empty() {
+        return 0;
+    }
     let started = Instant::now();
     let repo = match load_repository_by_remote_url(context.clone(), repository_url).await {
         Ok(repo) => repo,
@@ -240,27 +248,14 @@ pub(crate) async fn refresh_patch_plan_metadata_for_pending_updates(
     let mut allowed_mod_ids = HashSet::new();
     for chunk in mod_ids.chunks(chunk_size) {
         let placeholders = vec!["?"; chunk.len()].join(", ");
-        let enabled_clause = if allowed_mod_names.is_none() {
-            " AND enabled = 1"
-        } else {
-            ""
-        };
-        let sql =
-            format!("SELECT id, name FROM addons WHERE id IN ({placeholders}){enabled_clause}");
+        let sql = format!("SELECT id, name FROM addons WHERE id IN ({placeholders})");
         let values: Vec<DbValue> = chunk.iter().copied().map(DbValue::from).collect();
         match db.query_all(&sql, values).await {
             Ok(rows) => {
                 allowed_mod_ids.extend(rows.into_iter().filter_map(|row| {
                     let id = row.get_i64("id").ok()?;
                     let name = row.get_string("name").ok()?;
-                    if allowed_mod_names
-                        .map(|names| names.is_empty() || names.contains(&name.to_lowercase()))
-                        .unwrap_or(true)
-                    {
-                        Some(id)
-                    } else {
-                        None
-                    }
+                    transfer_names.contains(&name.to_lowercase()).then_some(id)
                 }));
             }
             Err(err) => {
@@ -989,6 +984,31 @@ mod tests {
         assert_eq!(adjusted[0].total_bytes, 10);
         assert_eq!(adjusted[0].files[1].total_bytes, 0);
         assert_eq!(adjusted[0].files[1].change_kind, FileDiffKind::Deleted);
+    }
+
+    #[tokio::test]
+    async fn an_update_that_only_removes_files_plans_no_patches() {
+        let handle = crate::core::tasks::db_turso::build_test_database().await;
+        let db = FoxyDb::from_turso(handle.clone());
+        let (context, _) = seed_same_url_repositories_for_patch_estimate(&db, handle).await;
+        let url = "https://example.test/repo/";
+        let mut removed = file_summary("old.pbo", 0);
+        removed.change_kind = FileDiffKind::Deleted;
+        let removals_only = [mod_summary("@ACE3", 0, vec![removed.clone()])];
+        let with_transfer = [mod_summary(
+            "@ACE3",
+            1000,
+            vec![file_summary("addons/foo.pbo", 1000), removed],
+        )];
+        assert_eq!(
+            refresh_patch_plan_metadata_for_pending_updates(context.clone(), url, &removals_only)
+                .await,
+            0
+        );
+        assert_eq!(
+            refresh_patch_plan_metadata_for_pending_updates(context, url, &with_transfer).await,
+            1
+        );
     }
 
     #[test]

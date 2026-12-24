@@ -324,6 +324,7 @@ async fn rolled_back_shared_file_recovers_in_the_pending_scope_without_rehashing
     let context_for = |root: &Path| {
         Arc::new(
             FoxyContext::new(database.clone(), reqwest::Client::new())
+                .with_manifest_cache(ManifestCache::in_space(temporary.path()))
                 .with_target_local_path(root.to_string_lossy().to_string()),
         )
     };

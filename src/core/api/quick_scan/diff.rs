@@ -6,6 +6,7 @@ use super::content_hash::{
 };
 use super::diff_addon_hash::resolve_addon_hashes;
 use super::diff_file_resolution::compute_file_diffs;
+use super::folder_review::review_addon_folders;
 use super::local_path_preflight::{
     format_local_path_mismatch_message, log_local_path_availability,
     summarize_local_path_availability, suspect_local_path_mismatch,
@@ -16,7 +17,7 @@ use super::readiness::{
     content_hash_baseline_ready, partition_tree_hash_ready_files,
     quick_scan_preflight_for_local_check, tree_local_checksums_missing,
 };
-use super::removed_files::removed_managed_file_diffs;
+use super::removed_files::preserve_removed_file_diffs;
 use super::shared_cache::QuickScanSharedCache;
 use crate::core::db::{DbValue, params};
 use crate::core::models::modification::ADDON_COLUMNS;
@@ -672,18 +673,6 @@ async fn quick_local_change_diff_locked(
         });
     }
 
-    let Some(mut removed_files) =
-        removed_managed_file_diffs(&context, repo_url, &mods, mod_enabled_overrides).await
-    else {
-        context
-            .hash_evidence
-            .record_issue(crate::core::tasks::calculate_hashes::HashIssue {
-                file_path: String::new(),
-                kind: crate::core::tasks::calculate_hashes::HashIssueKind::Skipped,
-                detail: Some("Could not verify files removed from the published addon".into()),
-            });
-        return Vec::new();
-    };
     let mut addon_hash = resolve_addon_hashes(
         &mods,
         mod_enabled_overrides,
@@ -691,10 +680,18 @@ async fn quick_local_change_diff_locked(
         shared_cache,
     )
     .await;
-    addon_hash
-        .mods_with_tree_mismatch
-        .extend(removed_files.keys().copied());
     let addon_hash_elapsed = addon_hash.addon_hash_elapsed;
+    let Some(removals) = review_addon_folders(
+        &context,
+        repo_url,
+        &mut mods,
+        mod_enabled_overrides,
+        &mut addon_hash,
+    )
+    .await
+    else {
+        return Vec::new();
+    };
 
     if !addon_hash.mods_with_missing_path.is_empty() {
         let sample_paths = addon_hash
@@ -732,7 +729,8 @@ async fn quick_local_change_diff_locked(
 
     let has_tree_or_path_mismatch = !addon_hash.mods_with_tree_mismatch.is_empty()
         || !addon_hash.mods_with_missing_path.is_empty();
-    if addon_hash.deep_scan_mod_ids.is_empty() && !has_tree_or_path_mismatch {
+    if addon_hash.deep_scan_mod_ids.is_empty() && !has_tree_or_path_mismatch && removals.is_empty()
+    {
         debug!(
             "Quick scan addon-hash scheduler: repo={} addons={} deep_scan_addons=0 deep_scan_files=0",
             repo_url, addon_hash.enabled_addons
@@ -810,31 +808,16 @@ async fn quick_local_change_diff_locked(
         Some(result) => result,
         None => return Vec::new(),
     };
-    for addon in &mods {
-        let Some(files) = removed_files.remove(&(addon.id as i64)) else {
-            continue;
-        };
+    for addon in &removals {
         info!(
-            "Quick scan detected published file removals: addon={} removed_files={} transfer_bytes=0",
+            "Quick scan detected files to remove: addon={} removed_files={} transfer_bytes=0",
             addon.name,
-            files.len()
+            addon.files.len()
         );
-        if let Some(diff) = diff_result
-            .diffs
-            .iter_mut()
-            .find(|diff| diff.name == addon.name)
-        {
-            diff.files.extend(files);
-        } else {
-            diff_result.diffs.push(ModDiffSummary {
-                name: addon.name.clone(),
-                needs_update: true,
-                total_bytes: 0,
-                files,
-            });
-            diff_result.addons_with_updates += 1;
-        }
     }
+    let unexpected_files: usize = removals.iter().map(|addon| addon.files.len()).sum();
+    preserve_removed_file_diffs(&removals, &mut diff_result.diffs);
+    diff_result.addons_with_updates = diff_result.diffs.len();
     file_fallback_elapsed = diff_result.file_fallback_elapsed;
     tree_part_stats_load_elapsed = diff_result.tree_part_stats_load_elapsed;
 
@@ -916,8 +899,8 @@ async fn quick_local_change_diff_locked(
         diff_result.addons_with_updates,
         diff_result.missing_files,
         diff_result.size_mismatch_files,
-        diff_result.unexpected_files,
-        diff_result.addons_with_unexpected_files,
+        unexpected_files,
+        removals.len(),
         diff_result.checksum_mismatch_files,
         diff_result.content_mismatch_files,
         addons_content_mismatch.len()

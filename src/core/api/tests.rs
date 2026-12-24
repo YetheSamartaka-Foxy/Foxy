@@ -9,8 +9,10 @@ use crate::core::db::{FoxyDb, params};
 use crate::core::tasks::calculate_hashes::{
     pre_propagate_sibling_checksums, propagate_checksums_to_siblings,
 };
+use crate::core::utils::manifest_cache::ManifestCache;
 use std::collections::HashSet;
 
+mod extra_files;
 mod forced_manifest_refresh;
 mod removed_managed_files;
 mod shared_cleanup;
@@ -311,7 +313,10 @@ async fn shared_addon_propagation_keeps_sibling_quick_scan_clean() {
     let db = build_db().await;
     let fdb = FoxyDb::from_turso(db.clone());
 
-    let context = Arc::new(FoxyContext::new(db.clone(), reqwest::Client::new()));
+    let context = Arc::new(
+        FoxyContext::new(db.clone(), reqwest::Client::new())
+            .with_manifest_cache(ManifestCache::in_space(temp.path())),
+    );
 
     let shared_root = temp.path().join("shared");
     let addon_dir = shared_root.join("@shared_addon");

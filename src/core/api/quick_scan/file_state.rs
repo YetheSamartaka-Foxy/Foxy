@@ -1,10 +1,8 @@
 use super::super::fs_watcher::normalize_path_for_match;
 use super::super::*;
-use super::content_hash::{
-    calculate_fast_addon_folder_content_hash, calculate_fast_file_content_hash,
-};
-use super::persistent_cache::AddonRootFingerprint;
+use super::content_hash::calculate_fast_file_content_hash;
 use super::shared_cache::QuickScanSharedCache;
+use crate::core::utils::content_hash::AddonFolderScan;
 
 #[derive(Clone, Default)]
 pub(super) struct LocalFileState {
@@ -20,23 +18,7 @@ pub(super) struct AddonFolderState {
     pub(super) exists: bool,
     pub(super) content_hash: String,
     pub(super) read_error: Option<String>,
-}
-
-pub(super) fn probe_addon_folder_state_with_fingerprint(
-    path: &str,
-    fingerprint: &AddonRootFingerprint,
-) -> AddonFolderState {
-    if !fingerprint.exists || !fingerprint.is_dir {
-        return AddonFolderState::default();
-    }
-    let content = calculate_fast_addon_folder_content_hash(path);
-    let read_error = content.as_ref().err().map(|error| error.to_string());
-    let content_hash = content.unwrap_or_default();
-    AddonFolderState {
-        exists: true,
-        content_hash,
-        read_error,
-    }
+    pub(super) scan: Option<Arc<AddonFolderScan>>,
 }
 
 fn probe_local_file_state(path: &str, expected_length: u64) -> LocalFileState {

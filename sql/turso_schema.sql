@@ -103,6 +103,11 @@ CREATE TABLE IF NOT EXISTS addon_files (
     FOREIGN KEY (file_id)  REFERENCES files(id)  ON DELETE CASCADE
 );
 
+-- Normalized paths of unpublished files the user chose to keep in an addon folder.
+CREATE TABLE IF NOT EXISTS kept_files (
+    local_path TEXT PRIMARY KEY
+);
+
 CREATE TABLE IF NOT EXISTS download_target_file (
     file_id             INTEGER PRIMARY KEY,
     download_remote_url TEXT NOT NULL,

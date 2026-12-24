@@ -963,6 +963,9 @@ impl Foxy {
             if self.repository_view_state.selected_repository == Some(idx) {
                 self.set_mod_diff_cache(result.mods.clone());
                 self.update_ready_repo = Some(idx);
+                if self.update_modal_open {
+                    self.offer_listed_removals(idx);
+                }
             }
 
             self.needs_repaint = true;

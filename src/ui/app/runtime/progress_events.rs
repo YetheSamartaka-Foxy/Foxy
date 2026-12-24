@@ -496,7 +496,7 @@ impl Foxy {
                         if has_updates {
                             self.set_download_mod_diff_cache_preserving_finished(mods.clone());
                             let (mods_updated, files_updated, parts_updated) =
-                                Self::summarize_pending_mod_updates(mods);
+                                self.count_update_work(self.syncing_repository, mods);
                             if let Some(summary) = self.download_summary.as_mut() {
                                 summary.mods_updated = summary.mods_updated.max(mods_updated);
                                 summary.files_updated = summary.files_updated.max(files_updated);
@@ -687,27 +687,19 @@ impl Foxy {
                     self.needs_repaint = true;
                 }
                 ProgressEvent::CleanupPlan { files, addons } => {
-                    self.cleanup_plan_files.clone_from(files);
-                    self.cleanup_plan_addons.clone_from(addons);
-                    self.cleanup_plan_repo = self
+                    let instance = self
                         .syncing_repository
                         .and_then(|idx| self.repository_view_state.repositories.get(idx))
-                        .map(|repo| {
-                            (
-                                Self::normalize_repo_url(&repo.address),
-                                Self::repo_instance_path_key(&repo.path),
-                            )
-                        });
-                    if self.current_sync_mode == Some(SyncMode::Download) {
-                        let active_keys: std::collections::HashSet<String> = addons
-                            .iter()
-                            .map(|addon| addon.addon_name.to_lowercase())
-                            .collect();
-                        self.skipped_cleanup_addons
-                            .retain(|key| active_keys.contains(key));
-                    } else {
+                        .map(Self::cleanup_plan_instance);
+                    // A running update lists only what it removes; a retry still needs the rest declined.
+                    if self.current_sync_mode != Some(SyncMode::Download)
+                        || self.cleanup_plan_repo != instance
+                    {
                         self.skipped_cleanup_addons.clear();
                     }
+                    self.cleanup_plan_files.clone_from(files);
+                    self.cleanup_plan_addons.clone_from(addons);
+                    self.cleanup_plan_repo = instance;
                     self.needs_repaint = true;
                 }
                 ProgressEvent::EmptyPublication {
@@ -922,9 +914,7 @@ impl Foxy {
                         }
                         if finished_successfully && last_mode == Some(SyncMode::Download) {
                             self.interrupted_update_instances.remove(&instance);
-                            self.cleanup_plan_repo = None;
-                            self.cleanup_plan_addons.clear();
-                            self.skipped_cleanup_addons.clear();
+                            self.settle_cleanup_choices(idx);
                         }
                     }
                     if matches!(&evt, ProgressEvent::Failed(message) if message.contains("revert") || message.contains("rollback"))
@@ -948,6 +938,15 @@ impl Foxy {
                         }
                     }
                     let had_updates = last_mode != Some(SyncMode::Download) && update_count > 0;
+                    let unfinished_removals = last_repo
+                        .filter(|_| finished_successfully && last_mode == Some(SyncMode::Download))
+                        .map_or(0, |idx| self.unfinished_removal_count(idx));
+                    if unfinished_removals > 0 {
+                        self.show_error_toast(self.i18n.tr_plural(
+                            "Foxy could not remove {count} extra files. Close programs that use them, then update again.",
+                            unfinished_removals as u64,
+                        ));
+                    }
                     if finished_successfully
                         && update_count == 0
                         && let Some(repo) = last_repo
@@ -988,7 +987,7 @@ impl Foxy {
                     {
                         self.note_preset_check_complete(
                             repo_idx,
-                            if last_mode != Some(SyncMode::Download) && update_count > 0 {
+                            if had_updates || unfinished_removals > 0 {
                                 crate::ui::types::RepositoryPresetCheckOutcome::PendingUpdate
                             } else {
                                 crate::ui::types::RepositoryPresetCheckOutcome::Synced
@@ -1216,7 +1215,12 @@ impl Foxy {
                                 let normalized_url = Self::normalize_repo_url(&repo_address);
                                 self.repo_db_reset_pending_recheck.remove(&normalized_url);
                                 self.clear_active_update_session_for_url(&repo_address, &repo_path);
-                                self.clear_pending_update_cache_for_url(&repo_address, &repo_path);
+                                if unfinished_removals == 0 {
+                                    self.clear_pending_update_cache_for_url(
+                                        &repo_address,
+                                        &repo_path,
+                                    );
+                                }
                                 // A completed download already synced the repository; another recheck would erase its visible summary.
                                 let queue_len = self.startup_recheck_queue.len();
                                 let completed_path = Self::repo_instance_path_key(&repo_path);
@@ -1231,7 +1235,9 @@ impl Foxy {
                                     );
                                 }
                             }
-                            self.clear_cached_pending_update(idx);
+                            if unfinished_removals == 0 {
+                                self.clear_cached_pending_update(idx);
+                            }
                         }
                     }
                     if !finished_successfully {
@@ -1287,9 +1293,7 @@ impl Foxy {
                         self.clear_quick_scan_instance_active(&address, &path);
                         if finished_successfully {
                             self.clear_queued_quick_scan_for_url(&address);
-                            if last_mode == Some(SyncMode::Download) {
-                                self.set_repo_state_for_address(&address, &path, RepoState::Synced);
-                            } else if had_updates {
+                            if had_updates || unfinished_removals > 0 {
                                 self.set_repo_state_for_address(
                                     &address,
                                     &path,

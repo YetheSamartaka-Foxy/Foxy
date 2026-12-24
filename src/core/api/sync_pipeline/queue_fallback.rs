@@ -51,24 +51,16 @@ struct PendingScope {
 fn pending_scope(mods: &[ModDiffSummary]) -> PendingScope {
     let mut scope = PendingScope::default();
     for addon in mods.iter().filter(|addon| addon.needs_update) {
-        let changed: Vec<_> = addon
-            .files
-            .iter()
-            .filter(|file| file.needs_update)
-            .collect();
-        if !changed.is_empty()
-            && changed
-                .iter()
-                .all(|file| file.change_kind == FileDiffKind::Deleted)
-        {
+        if addon.only_removes_files() {
             scope.deletion_only.push(addon.name.clone());
             continue;
         }
         scope.changed_files.insert(
             addon.name.to_lowercase(),
-            changed
+            addon
+                .files
                 .iter()
-                .filter(|file| file.change_kind != FileDiffKind::Deleted)
+                .filter(|file| file.needs_update && file.change_kind != FileDiffKind::Deleted)
                 .map(|file| file.name.to_lowercase())
                 .collect(),
         );

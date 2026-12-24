@@ -204,7 +204,7 @@ A Generic game space can use repositories like any other game. A repository can 
 
 The repository view shows the game in a **Game** section with the file it starts and an **Open game folder** button. The game is never listed as an addon and cannot be disabled, so it always stays up to date. Addon tabs appear in the repository settings only when the repository also has mods, or when you have added external addons; enabled ones are available to the Generic game's launch template as `{mods}`.
 
-Close the game before updating it: Windows does not let Foxy replace a running executable.
+Close the game before updating it: Windows does not let Foxy replace a running executable. Saves, logs, and other files the game writes into its folder stay in place: updates only remove files there that the repository once published.
 
 From the command line, the same steps are `foxy game create "My game" --game generic` and `foxy game use <id>`, then `foxy repo add --address <url> --path <folder>`, `foxy sync --repo-name "Name" --mode download`, and `foxy launch --repo-name "Name" --execute`.
 
@@ -371,11 +371,11 @@ Foxy also checks that no other program holds the files it is about to replace. A
 
 A saved update plan is reused only after ordinary drift checks of selected files outside its download queue. Missing, resized or changed fingerprints rebuild the relevant scope, including same-size edits in previously clean addons.
 
-Checks and update previews preserve extra files. When unexpected files are present in addons scheduled for update (including misplaced nested folders), the update view highlights them grouped by addon so you can uncheck any addon whose extra files you want to keep before starting the update. Approved removals use the same rollback protection as replacements and remove empty subfolders left behind after the update commits. Files owned by another known addon or repository remain protected, including nested addon folders and Windows path aliases. A saved cleanup notice for these managed files clears after a complete check without downloading files or wiping the database. Known local differences also offer backup before replacement, alongside the automatic-backup setting.
+Files that do not belong in an addon folder are part of the update too. These can be leftovers of older addon versions, files an earlier update could not remove, misplaced copies, or something you put there yourself. Old `.bisign` signatures and `.bikey` keys are the most common ones. Checks find them without reading your mod files again, and the repository shows an update even when nothing needs downloading. Nothing is deleted until the update starts.
 
-Files removed from the server's addon manifest remain an update while their previously managed local copies still exist. Foxy lists them as deletions with no download bytes and removes them when you approve Update. Addons needing only deletions stay in the same update as addons needing downloads, so both finish in one approved update. A file still owned by another known addon or repository stays protected. Checks also detect these removals when an earlier check already accepted the folder as clean.
+The update view lists these files grouped by addon. Uncheck an addon to keep its extra files. Foxy remembers them, leaves them in place, and does not offer them again, but it still offers extra files that appear later. To remove a file you kept, delete it yourself. Everything else on the list is removed with the same rollback protection as replaced files, together with folders that become empty. If a file cannot be removed, for example because a program has it open, Foxy tells you how many are left and keeps the update pending. Automatic, scheduled, bulk, and command line updates remove listed files without showing them first, except the files you kept.
 
-Untracked `.bisign` signatures, `.bikey` keys, and other local extras can remain beside the current published files. These extras alone do not make the repository outdated when managed files match. Checks and app upgrades preserve them, and a complete local check clears an old notice for untracked extras without downloading or removing files. Required managed files, including empty files, still need repair when missing or changed.
+Files that another known addon or repository publishes are never offered, including nested addon folders and Windows path aliases. If several repositories share an addon folder and Foxy has to load their file lists again, for example after a database rebuild, extra files in that folder are offered once every repository you have used there is checked. Files the operating system creates, such as `Thumbs.db` or `.DS_Store`, are no reason for an update by themselves. A removal downloads nothing, and addons that only need removals finish in the same update as addons that need downloads. Required managed files, including empty files, still need repair when missing or changed. Known local differences also offer backup before replacement, alongside the automatic-backup setting.
 
 On the first launch after upgrading, an old zero-file, zero-byte update notice is held as unconfirmed while Foxy checks the managed files locally. This compatibility check can run once even when automatic launch checks are off. It never contacts the server or deletes content. A failed or incomplete check remains unresolved; a saved notice with actual managed-file differences stays an update.
 
@@ -1107,7 +1107,7 @@ Turn on **Enable benchmarks** in Settings > Benchmarks, repeat the action, save 
 
 Open the activity log from the bottom-right footer button to see current work, recent core events, and errors. Use **Export logs to ZIP** immediately to its left to save diagnostic logs for support. The same export button is available in the activity log, Settings > Application, startup troubleshooting notices, failed repository checks and database wipes, bulk runs with failures, and error dialogs. You can also use **Open log folder** in Settings > Application. Log files older than 90 days are removed automatically, and Foxy keeps up to 16 recent log files.
 
-If an update has no download but lists extra files for removal, export logs after its check finishes. The log includes relative filename samples. When an update plan has been prepared, `cleanup_plan.json` also includes its full cleanup file list. Exporting uses the cached plan and does not scan or remove repository files.
+If an update offers to remove files that belong to a mod, do not start it. Export logs after its check finishes. The log includes relative filename samples. When an update plan has been prepared, `cleanup_plan.json` also includes its full cleanup file list. Exporting uses the cached plan and does not scan or remove repository files.
 
 ---
 
@@ -1157,7 +1157,8 @@ Foxy includes a full command-line interface in the same binary (`Foxy.exe` on Wi
 | `foxy repo list` | List repositories |
 | `foxy repo add --address <url> --path <path>` | Add a repository |
 | `foxy repo sync --repo-name "Name" --mode remote-refresh` | Refresh a repository |
-| `foxy sync --repo-name "Name" --mode download` | Download pending updates (`sync` is short for `repo sync`) |
+| `foxy sync --repo-name "Name" --mode quick-check --json` | Check local files; `diff` also lists the extra files a download would remove (`change_kind` is `deleted`) |
+| `foxy sync --repo-name "Name" --mode download` | Download pending updates and remove extra files from addon folders (`sync` is short for `repo sync`) |
 | `foxy sync --repo-name "Name" --mode download --approve-linked-targets` | Approve the listed junctions or symlinks for this download |
 | `foxy sync --repo-name "Name" --mode download --approve-storage-change` | Approve the listed storage-device changes for this download |
 | `foxy repo force-redownload --repo-name "Name" --yes` | Remove local files and download everything again |

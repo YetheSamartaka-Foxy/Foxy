@@ -1,5 +1,8 @@
 use super::super::fs_watcher::normalize_path_for_match;
 use super::super::*;
+use super::removal_rules::RemovalRules;
+use super::removed_files::unlinked_file_paths;
+use crate::core::utils::content_hash::{AddonFileEntry, AddonFolderScan, scan_addon_folder};
 
 fn cleanup_candidate_samples(mod_root: &str, candidates: &[String]) -> Vec<String> {
     let normalized_root = mod_root.replace('\\', "/");
@@ -67,103 +70,122 @@ pub(super) async fn load_managed_local_paths_scoped(
     }
 }
 
+/// Files under `mod_root` that no known addon publishes. Checks and cleanup share this answer.
+pub(super) fn unowned_entries<'a>(
+    scan: &'a AddonFolderScan,
+    mod_root: &str,
+    owned_paths: &HashSet<String>,
+) -> Vec<&'a AddonFileEntry> {
+    let prefix = format!("{}/", normalize_path_for_match(mod_root));
+    let mut key = prefix.clone();
+    let mut unowned: Vec<&AddonFileEntry> = scan
+        .file_entries
+        .iter()
+        .filter(|entry| {
+            key.truncate(prefix.len());
+            key.push_str(&entry.path);
+            !owned_paths.contains(&key)
+        })
+        .collect();
+    if !cfg!(windows) && !unowned.is_empty() {
+        drop_respelled_managed_files(&mut unowned, scan, &prefix, owned_paths);
+    }
+    unowned
+}
+
+/// A case-insensitive disk outside Windows can list a managed file under another spelling.
+/// That entry is the managed file itself, so removing it would lose published data.
+fn drop_respelled_managed_files(
+    unowned: &mut Vec<&AddonFileEntry>,
+    scan: &AddonFolderScan,
+    prefix: &str,
+    owned_paths: &HashSet<String>,
+) {
+    let folded = |entry: &AddonFileEntry| format!("{prefix}{}", entry.path).to_lowercase();
+    let candidates: HashSet<String> = unowned.iter().map(|entry| folded(entry)).collect();
+    let respelled: HashSet<String> = owned_paths
+        .iter()
+        // The set covers every repository, so skip other folders before folding any path.
+        .filter(|path| {
+            path.get(..prefix.len())
+                .is_some_and(|folder| folder.eq_ignore_ascii_case(prefix))
+        })
+        .filter_map(|path| {
+            let lowercase = path.to_lowercase();
+            let listed = path
+                .strip_prefix(prefix)
+                .is_some_and(|relative| scan.lists_file(relative));
+            (candidates.contains(&lowercase) && !listed && std::fs::symlink_metadata(path).is_ok())
+                .then_some(lowercase)
+        })
+        .collect();
+    unowned.retain(|entry| !respelled.contains(&folded(entry)));
+}
+
 pub(super) fn collect_unexpected_local_files_for_mod(
     mod_root: &str,
     expected_local_paths: &HashSet<String>,
 ) -> std::io::Result<Vec<String>> {
-    let mut extras = Vec::new();
     let root = Path::new(mod_root);
     if let Err(error) = std::fs::metadata(root) {
         return if error.kind() == ErrorKind::NotFound {
-            Ok(extras)
+            Ok(Vec::new())
         } else {
             Err(error)
         };
     }
-
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        for entry in std::fs::read_dir(&dir)? {
-            let entry = entry?;
-            let file_type = entry.file_type()?;
-            if file_type.is_symlink() {
-                continue;
-            }
-            let path = entry.path();
-            if file_type.is_dir() {
-                stack.push(path);
-                continue;
-            }
-            if !file_type.is_file() {
-                continue;
-            }
-
-            let path_string = path.to_string_lossy().to_string();
-            if crate::core::utils::content_hash::is_foxy_temp_artifact_path(&path_string) {
-                continue;
-            }
-            let normalized = normalize_path_for_match(&path_string);
-            if !expected_local_paths.contains(&normalized) {
-                extras.push(path_string);
-            }
-        }
-    }
-
-    extras.sort_unstable();
-    extras.dedup();
-    Ok(extras)
+    let scan = scan_addon_folder(root)?;
+    Ok(unowned_entries(&scan, mod_root, expected_local_paths)
+        .into_iter()
+        .map(|entry| entry.local_path(root))
+        .collect())
 }
 
-pub(super) async fn scan_unexpected_local_files_for_mod(
+pub(super) fn log_cleanup_candidates(
+    context: &FoxyContext,
+    mod_root: &str,
+    candidates: &[String],
+    known_managed_paths: usize,
+) {
+    let normalized_root = mod_root.replace('\\', "/");
+    let addon_directory = Path::new(&normalized_root).file_name().unwrap_or_default();
+    info!(
+        "Cleanup candidate evidence: reason=normalized_path_not_in_known_manifest_set addon_directory={:?} candidates={} known_managed_paths={} relative_samples={:?} op_id={}",
+        addon_directory,
+        candidates.len(),
+        known_managed_paths,
+        cleanup_candidate_samples(mod_root, candidates),
+        context.operation_id().unwrap_or("none"),
+    );
+}
+
+async fn scan_unexpected_local_files_for_mod(
     context: &FoxyContext,
     mod_root: &str,
     expected_local_paths: Arc<HashSet<String>>,
-) -> Option<Vec<String>> {
-    scan_unexpected_local_files_for_mod_internal(context, mod_root, expected_local_paths, true)
-        .await
-}
-
-async fn scan_unexpected_local_files_for_mod_internal(
-    context: &FoxyContext,
-    mod_root: &str,
-    expected_local_paths: Arc<HashSet<String>>,
-    log_evidence: bool,
 ) -> Option<Vec<String>> {
     let root = mod_root.to_string();
-    let known_managed_paths = expected_local_paths.len();
     match tokio::task::spawn_blocking(move || {
         collect_unexpected_local_files_for_mod(&root, &expected_local_paths)
     })
     .await
     {
-        Ok(Ok(extras)) => {
-            if log_evidence && !extras.is_empty() {
-                let normalized_root = mod_root.replace('\\', "/");
-                let addon_directory = Path::new(&normalized_root).file_name().unwrap_or_default();
-                info!(
-                    "Cleanup candidate evidence: reason=normalized_path_not_in_known_manifest_set addon_directory={:?} candidates={} known_managed_paths={} relative_samples={:?} op_id={}",
-                    addon_directory,
-                    extras.len(),
-                    known_managed_paths,
-                    cleanup_candidate_samples(mod_root, &extras),
-                    context.operation_id().unwrap_or("none"),
-                );
-            }
-            Some(extras)
-        }
+        Ok(Ok(extras)) => Some(extras),
         Ok(Err(_)) | Err(_) => {
-            context
-                .hash_evidence
-                .record_issue(crate::core::tasks::calculate_hashes::HashIssue {
-                    file_path: mod_root.to_string(),
-                    kind: crate::core::tasks::calculate_hashes::HashIssueKind::Skipped,
-                    detail: Some(
-                        "Could not read all addon files during cleanup verification".into(),
-                    ),
-                });
+            record_unreadable_folder(context, mod_root);
             None
         }
     }
+}
+
+pub(super) fn record_unreadable_folder(context: &FoxyContext, mod_root: &str) {
+    context
+        .hash_evidence
+        .record_issue(crate::core::tasks::calculate_hashes::HashIssue {
+            file_path: mod_root.to_string(),
+            kind: crate::core::tasks::calculate_hashes::HashIssueKind::Skipped,
+            detail: Some("Could not read all addon files during cleanup verification".into()),
+        });
 }
 
 pub(crate) async fn collect_unexpected_files_for_repo_mods(
@@ -254,6 +276,20 @@ async fn collect_unexpected_files_for_repo_mods_against(
         }
     };
 
+    let addon_roots = tree
+        .mods
+        .iter()
+        .map(|addon| addon.local_path.clone())
+        .collect();
+    let Some(rules) = RemovalRules::load(&context, repo_url, addon_roots).await else {
+        return by_mod;
+    };
+    let Some(unlinked) =
+        unlinked_file_paths(&context, repo_url, &tree.mods, mod_enabled_overrides).await
+    else {
+        return by_mod;
+    };
+
     let mut repo_mod_indices: Vec<usize> = tree
         .repo_nodes
         .iter()
@@ -287,19 +323,21 @@ async fn collect_unexpected_files_for_repo_mods_against(
             continue;
         }
 
-        let Some(extras) = scan_unexpected_local_files_for_mod_internal(
-            &context,
-            mod_root,
-            managed_local_paths.clone(),
-            log_evidence,
-        )
-        .await
+        let Some(mut extras) =
+            scan_unexpected_local_files_for_mod(&context, mod_root, managed_local_paths.clone())
+                .await
         else {
             return HashMap::new();
         };
-        if !extras.is_empty() {
-            by_mod.insert(m.name.clone(), extras);
+        let folder = rules.for_folder(mod_root, unlinked.get(&(m.id as i64)));
+        extras.retain(|path| folder.may_remove(&normalize_path_for_match(path)));
+        if extras.is_empty() {
+            continue;
         }
+        if log_evidence {
+            log_cleanup_candidates(&context, mod_root, &extras, managed_local_paths.len());
+        }
+        by_mod.insert(m.name.clone(), extras);
     }
 
     by_mod
@@ -533,6 +571,44 @@ mod tests {
         let mut expected_order = extras.clone();
         expected_order.sort();
         assert_eq!(extras, expected_order);
+    }
+
+    #[test]
+    fn a_managed_file_listed_under_another_spelling_is_not_unowned() {
+        let dir = tempfile::tempdir().unwrap();
+        let on_disk = dir.path().join("Core.pbo");
+        fs::write(&on_disk, b"published").unwrap();
+        let prefix = format!("{}/", dir.path().to_string_lossy().replace('\\', "/"));
+        let published = format!("{prefix}core.PBO");
+        // Only the file system can tell whether both spellings name one file.
+        let same_file = fs::symlink_metadata(&published).is_ok();
+        let scan = AddonFolderScan {
+            dir_entries: Vec::new(),
+            file_entries: vec![AddonFileEntry {
+                path: "Core.pbo".into(),
+                spelling: None,
+                len: 9,
+                modified_ns: 1,
+            }],
+        };
+
+        let mut unowned: Vec<&AddonFileEntry> = scan.file_entries.iter().collect();
+        drop_respelled_managed_files(
+            &mut unowned,
+            &scan,
+            &prefix,
+            &HashSet::from([published.clone()]),
+        );
+        assert_eq!(unowned.is_empty(), same_file);
+
+        let mut unowned: Vec<&AddonFileEntry> = scan.file_entries.iter().collect();
+        drop_respelled_managed_files(
+            &mut unowned,
+            &scan,
+            &prefix,
+            &HashSet::from([format!("{prefix}other.pbo")]),
+        );
+        assert_eq!(unowned.len(), 1);
     }
 
     #[tokio::test]

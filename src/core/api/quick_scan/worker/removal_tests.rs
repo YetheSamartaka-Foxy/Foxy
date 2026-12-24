@@ -3,6 +3,7 @@ use crate::core::api::quick_scan::{
     collect_unexpected_files_for_repo_mods, delete_unexpected_local_files, pending_update_mod_scope,
 };
 use crate::core::db::{FoxyDb, params};
+use crate::core::utils::manifest_cache::ManifestCache;
 
 #[tokio::test]
 async fn transfer_estimate_keeps_startup_removed_file_addon_in_pending_scope() {
@@ -115,6 +116,7 @@ async fn transfer_estimate_keeps_startup_removed_file_addon_in_pending_scope() {
 
     let context = Arc::new(
         FoxyContext::new(database, reqwest::Client::new())
+            .with_manifest_cache(ManifestCache::in_space(temp.path()))
             .with_target_local_path(root_string.clone()),
     );
     assert!(

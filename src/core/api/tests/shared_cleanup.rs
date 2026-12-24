@@ -91,6 +91,7 @@ async fn nested_addon_file_in_same_repository_is_not_classified_as_cleanup() {
 
     let context = Arc::new(
         FoxyContext::new(db, reqwest::Client::new())
+            .with_manifest_cache(ManifestCache::in_space(temp.path()))
             .with_target_local_path(repo_root.to_string_lossy()),
     );
     let outer_only = HashSet::from(["@mod_01".to_string()]);
@@ -282,6 +283,7 @@ async fn windows_path_alias_cleanup_recovery_clears_saved_pending_update() {
 
     let context = Arc::new(
         FoxyContext::new(db, reqwest::Client::new())
+            .with_manifest_cache(ManifestCache::in_space(temp.path()))
             .with_target_local_path(repo_root.to_string_lossy()),
     );
     assert!(refresh_content_hashes_for_repository(context.clone(), repo_url, None).await);
@@ -346,173 +348,6 @@ async fn windows_path_alias_cleanup_recovery_clears_saved_pending_update() {
         pending_update_exists(&fdb, repo_url, &other_pending_local_path).await,
         "cleaning this installation must preserve pending work for the same URL at another folder"
     );
-}
-
-#[tokio::test]
-async fn extras_alone_do_not_create_or_restore_pending_updates() {
-    let temp = tempfile::tempdir().expect("temp dir");
-    let db = build_db().await;
-    let fdb = FoxyDb::from_turso(db.clone());
-    let repo_url = "https://example.invalid/RepoAlpha/";
-    let repo_root = temp.path().join("MainRepo");
-    let addon_dir = repo_root.join("@mod_01");
-    std::fs::create_dir_all(&addon_dir).expect("create addon directory");
-    let file = addon_dir.join("data.pbo");
-    std::fs::write(&file, b"managed file bytes").expect("write managed file");
-    seed_repository(
-        &fdb,
-        1,
-        "RepoAlpha",
-        repo_url,
-        &repo_root.to_string_lossy(),
-        "REPO_HASH",
-        "REPO_HASH",
-        "",
-    )
-    .await;
-    seed_addon(
-        &fdb,
-        11,
-        "@mod_01",
-        "https://example.invalid/RepoAlpha/@mod_01/",
-        &addon_dir.to_string_lossy(),
-        "ADDON_HASH",
-        "ADDON_HASH",
-        "",
-        true,
-    )
-    .await;
-    seed_repository_addon(&fdb, 1, 11).await;
-    seed_file(
-        &fdb,
-        21,
-        "data.pbo",
-        "https://example.invalid/RepoAlpha/@mod_01/data.pbo",
-        &file.to_string_lossy(),
-        "FILE_HASH",
-        "FILE_HASH",
-        "",
-        std::fs::metadata(&file).expect("file metadata").len() as i64,
-        0,
-    )
-    .await;
-    seed_addon_file(&fdb, 11, 21).await;
-    let context = Arc::new(
-        FoxyContext::new(db, reqwest::Client::new())
-            .with_target_local_path(repo_root.to_string_lossy()),
-    );
-    assert!(refresh_content_hashes_for_repository(context.clone(), repo_url, None).await);
-
-    let extra = addon_dir.join("user-extra.pbo");
-    std::fs::write(&extra, b"user data").expect("write extra file");
-    for index in 1..456 {
-        std::fs::write(
-            addon_dir.join(format!("old_{index:03}.pbo.key_01_v1.bisign")),
-            b"old signature",
-        )
-        .unwrap();
-    }
-    let stale_payload = serde_json::to_string(&[ModDiffSummary {
-        name: "@mod_01".into(),
-        needs_update: true,
-        total_bytes: 0,
-        files: Vec::new(),
-    }])
-    .unwrap();
-    crate::core::models::pending_update::save_pending_update_for_context(
-        context.clone(),
-        repo_url,
-        &stale_payload,
-    )
-    .await
-    .unwrap();
-    let diff = quick_local_change_diff(
-        context.clone(),
-        repo_url,
-        None,
-        None,
-        None,
-        false,
-        true,
-        false,
-        None,
-    )
-    .await;
-    assert!(
-        diff.is_empty(),
-        "matching managed files must not prompt for an update because extras exist"
-    );
-    super::super::quick_scan::persist_pending_updates(context.clone(), repo_url, &diff).await;
-    assert!(
-        extra.exists(),
-        "preview persistence must not delete the extra file"
-    );
-    let pending_local_path =
-        crate::core::utils::content_hash::normalize_path(&repo_root.to_string_lossy());
-    assert!(
-        !pending_update_exists(&fdb, repo_url, &pending_local_path).await,
-        "a complete check must clear the legacy cleanup-only pending payload"
-    );
-    assert!(refresh_content_hashes_for_repository(context.clone(), repo_url, None).await);
-    let folder_hash =
-        crate::core::utils::content_hash::calculate_addon_folder_content_hash(&addon_dir).unwrap();
-    assert_eq!(checksums(&fdb, "addons", 11).await.2, folder_hash);
-    for _ in 0..2 {
-        let (tx, mut rx) = tokio::sync::broadcast::channel(256);
-        let next = quick_local_change_diff(
-            context.clone(),
-            repo_url,
-            None,
-            None,
-            Some(&tx),
-            false,
-            true,
-            false,
-            None,
-        )
-        .await;
-        assert!(next.is_empty());
-        assert!(!context.hash_evidence.is_incomplete());
-        while let Ok(event) = rx.try_recv() {
-            if let ProgressEvent::RecheckHashProgress { checked_files, .. } = event {
-                assert_eq!(
-                    checked_files, 0,
-                    "unchanged extras must not cause repeated file checks"
-                );
-            }
-        }
-    }
-    assert_eq!(std::fs::read(&extra).unwrap(), b"user data");
-    std::fs::write(&file, b"changed file bytes").unwrap();
-    let changed = quick_local_change_diff(
-        context.clone(),
-        repo_url,
-        None,
-        None,
-        None,
-        false,
-        true,
-        false,
-        None,
-    )
-    .await;
-    assert!(
-        changed
-            .iter()
-            .any(|addon| addon.needs_update
-                && addon.files.iter().any(|file| file.name == "data.pbo"))
-    );
-    std::fs::write(&file, b"managed file bytes").unwrap();
-    assert!(refresh_content_hashes_for_repository(context.clone(), repo_url, None).await);
-    let tree = Tree::load(context.clone(), repo_url).await.unwrap();
-    let baseline = checksums(&fdb, "addons", 11).await.2;
-    fdb.execute("DROP TABLE repository_addons", params![])
-        .await
-        .unwrap();
-    assert!(!refresh_content_hashes_for_repository(context.clone(), repo_url, Some(tree)).await);
-    assert!(context.hash_evidence.is_incomplete());
-    assert_eq!(checksums(&fdb, "addons", 11).await.2, baseline);
-    assert!(!pending_update_exists(&fdb, repo_url, &pending_local_path).await);
 }
 
 #[tokio::test]

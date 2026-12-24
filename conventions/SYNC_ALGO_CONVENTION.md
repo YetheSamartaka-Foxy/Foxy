@@ -108,8 +108,10 @@ decided by `local_checksum != remote_checksum` and by file presence and size.
 
 Local content hashes must be file and folder based, not part based:
 
-- Addon content hash: recursive folder fingerprint of expected and unexpected
-  local files under the addon directory, ignoring Foxy temp artifacts.
+- Addon content hash: fingerprint of the published files listed under the addon
+  directory (normalized relative path, size, modified time). Unowned files,
+  folders and Foxy temp artifacts never enter it, so a file that does not
+  belong there differs from the baseline at every check until it is gone.
 - File content hash: fast file fingerprint using file metadata plus sampled or
   full file bytes.
 - Repository content hash: ordered rollup of addon content hashes.
@@ -538,11 +540,18 @@ Algorithm:
 1. Load repository, linked enabled addons, and stored `local_content_hash`.
 2. If the caller supplied a work scope, load and hash only those addons first.
 3. Compute current addon folder fingerprints for enabled addon directories in
-   scope.
-4. If all enabled addon folder fingerprints equal stored addon
-   `local_content_hash` and no addon has a tree mismatch, early exit clean.
-5. For each addon with folder content mismatch, missing folder, or existing tree
-   mismatch:
+   scope, keeping the folder listing of the same walk.
+4. Review every folder whose fingerprint differs from the stored addon
+   `local_content_hash` or that still holds a file the last manifest update
+   dropped (`quick_scan::folder_review`). Compare the listing with the stored
+   file lists without opening a file:
+   - a file that does not belong there becomes a pending `Deleted` row
+   - an addon whose published files still match its baseline needs no deep
+     scan, whatever else lies in its folder
+5. If no addon is left to deep scan, none has a tree mismatch and no file is
+   offered for removal, early exit clean.
+6. For each addon with a published-file mismatch, missing folder, or existing
+   tree mismatch:
    - load expected file rows for only that addon
    - detect missing expected files
    - detect size mismatches
@@ -550,20 +559,22 @@ Algorithm:
      including a file whose size differs when its last tree hash stored a
      fingerprint, so an outdated file whose fingerprint still matches is not
      read again
-   - detect unexpected local files under the addon folder
-6. For each suspicious file, add the file ID to `files_needing_tree_verify`.
-7. If `auto_tree_verify_on_mismatch` is enabled, run targeted tree hash
+7. For each suspicious file, add the file ID to `files_needing_tree_verify`.
+8. If `auto_tree_verify_on_mismatch` is enabled, run targeted tree hash
    verification for `files_needing_tree_verify`, then rerun quick scan once.
-8. If quick scan proves the addon folder changed but all expected files are
+9. If quick scan proves the addon folder changed but all expected files are
    still valid and only harmless content baseline drift occurred, update the
    addon content hash baseline.
-9. Persist pending update summaries only from the final quick scan result.
+10. Persist pending update summaries only from the final quick scan result.
 
 Minimum work rules:
 
 - Do not enumerate file rows for addons whose folder fingerprint matches and
   whose tree checksum is clean.
-- Do not scan unexpected files for addons that are clean.
+- Do not look for extra files in a folder whose fingerprint matches: the
+  baseline covers published files only, so a match proves there are none.
+- Do not walk a folder again or open a published file because an extra file
+  lies beside it. The listing from step 3 and the stored file lists decide.
 - Do not compute file content hashes for every file in an addon when missing
   file or size checks already prove the addon needs update, unless file-level
   narrowing is required for patch planning.
@@ -576,20 +587,53 @@ Quick scan outputs:
 - clean result: no pending updates, clear pending cache
 - suspicious addons/files: pending update summary, optional targeted tree verify
 - missing addon folder: pending full addon update
-- previously managed files removed from the accepted manifest: pending `Deleted`
-  file rows with zero transfer bytes, preserved until Update is approved
-- other unexpected files alone: preserve them, normalize the complete folder baseline,
-  and report no update when managed files match
+- files that do not belong in an addon folder (dropped by an earlier manifest,
+  left by an older version, or added by the user): pending `Deleted` file rows
+  with zero transfer bytes, preserved until Update is approved
 
-Pruned addon-file links retain the prior file records. Check those records by
-both remote addon path and local folder, excluding normalized paths still owned
-by any known repository addon. This removal check also runs when the folder
-baseline matches, recovering a removal that an older check accepted as an extra.
-It reads file presence only, without hashing payloads. The shared download-target
-estimator retains deletion rows from the current diff, including addons with no
-transfer targets. Startup must persist that complete result so subsequent scoped
-checks and the first prepared update include cleanup alongside downloads. A
-removal-only update needs no transfer queue.
+Checks, the update plan and the removal share one answer to what may go:
+`unexpected_files::unowned_entries` (listed files whose normalized path no known
+repository addon publishes) and `removal_rules::RemovalRules`. Never add a
+second definition: a file that only the check offers stays pending forever, and
+one that only the plan removes was never shown to anybody. The rules leave out:
+
+- files in `kept_files`. Unchecking an addon stores each file listed for it
+  when the update starts, before anything can fail or pause, because a retry
+  knows nothing about the choice. A new file beside a kept one is still offered.
+- files in a folder that a saved repository starts its custom game from
+  (`Repository::game_build`), unless this repository once published them. The
+  game writes its saves and logs there.
+- files in a folder that another saved repository also installs into while the
+  database lacks its file list, as after a wipe. That repository may own them, so
+  they wait for its next check. One that was only added, never checked or
+  downloaded, or that publishes the addon empty holds nothing back. Files this
+  repository itself dropped are offered either way. Both folder rules compare
+  real folders, under a repository's own path and its space's shared path, never
+  the URL alone.
+- operating system files (`Thumbs.db`, `desktop.ini`, `.DS_Store`, `._*`) as the
+  only reason to update. They go along with other removals.
+
+The rules find the saved repositories through the game space of the context
+(`with_manifest_cache`). A check that cannot read them, or was started without a
+game space, stays incomplete and offers nothing.
+
+Pruned addon-file links retain the prior file records, matched by both remote
+addon path and local folder. They tell a formerly published file from an added
+one, but a database rebuild loses them, so detection must never depend on them.
+
+Older versions saved baselines over the whole folder, extras included
+(`FOXY_ADDON_FOLDER_HASH_V3`). Such a baseline still proves the published files:
+the review offers the extras it absorbed and replaces it once, without a content
+check. A migration that reads payloads or keeps the old baseline is a regression.
+A baseline saved before the server dropped a file, or before a neighbour
+published one into the folder, proves the rest in the same way.
+
+The shared download-target estimator retains deletion rows from the current
+diff, including addons with no transfer targets. Startup must persist that
+complete result so subsequent scoped checks and the first prepared update
+include cleanup alongside downloads. An addon that only removes files
+(`ModDiffSummary::only_removes_files`) needs no transfer queue, patch plan or
+file tree.
 
 Quick scan must use the cheapest available cache:
 
@@ -861,7 +905,7 @@ Algorithm:
 7. If no pending updates remain, clear queue and early exit.
 8. If pending managed-file updates exist but neither download targets nor
    approved cleanup work exists, fail loudly. A zero-transfer managed-file
-   repair remains valid; extras alone never create pending work.
+   repair and an update that only removes files both remain valid.
 9. Optionally back up affected addons before modifying files.
 10. After update approval, validate enrolled linked targets, claim shared write
     ownership and open the rollback session. Remove planned extras through that
@@ -1586,10 +1630,10 @@ The logs should make it possible to answer:
 
 ## Diagnosing False Redownloads
 
-Unmanifested files with no prior managed ownership do not require an update when
-managed files match. A previously managed file removed from the accepted server
-manifest remains pending cleanup until an approved Update removes it, unless
-another known addon or repository still owns its normalized path.
+A file that no known addon or repository publishes keeps its addon pending, with
+zero transfer bytes, until an approved Update removes it or the user keeps it.
+That is cleanup and not a redownload: the log shows `Quick scan detected files to
+remove`, and the update view lists every file.
 Older builds could save a zero-file, zero-byte cleanup-only notice. Startup must
 hold that ambiguous hint as Unknown and run an ordinary local-only check rather
 than restore an Update prompt or infer a clean verdict. Missing addons with no
@@ -1610,10 +1654,10 @@ Remote refresh and integrity checks preserve candidates until cleanup is approve
 For untracked versioned `.bisign` and `.bikey` candidates, compare the sampled names with
 the accepted manifest before diagnosing ownership failure. A current published
 signature can verify successfully while an older, differently named signature
-remains unowned beside it. Preserve those extras without marking the addon
-outdated. After complete managed-file verification, save the actual folder
-fingerprint including extras, so later checks stay clean without file reads or
-tree hashing. Installing a new Foxy build preserves these payload files.
+remains unowned beside it. Those old signatures are leftovers and are offered
+for removal like any other extra file. Repeated checks report them from the
+folder listing, without file reads or tree hashing. Installing a new Foxy build
+does not remove payload files by itself.
 
 The UI's `Starting repository sync` line precedes linked-target inspection and
 does not prove an update worker started. Correlate it with the core `Starting
@@ -1627,7 +1671,7 @@ When a user reports "Foxy wants to redownload addons that are already present," 
 
 - **Partial install in a shared folder.** Missing-file and missing-addon ratios alone do not prove a wrong local path. For a partially present repository, the preflight requires saved local checksum or content-hash evidence on an unresolved file or an absent addon folder before pausing on the ratios. Present shared addons and a repository rollup can acquire local state through sibling propagation while the missing addons have never been installed. Missing-root and confirmed layout-mismatch checks remain independent. Guarded by `mostly_missing_shared_install_is_allowed_despite_present_local_state` and the `mostly_missing_install_with_prior_missing_*` tests.
 
-- **Layout / path mismatch (within a folder).** Files can be on disk under different relative paths or casing than the manifest declares (for example, a nested Steam Workshop ID folder inside an addon directory). Every presence check uses the raw stored `file.local_path` string (`quick_scan/local_path_preflight.rs`, `quick_scan/file_state.rs`, the hashers under `tasks/calculate_hashes/`). `content_hash::normalize_path` lowercases the cache key on Windows. Preflight still detects and logs `AddonPathProblem::LayoutMismatch` diagnostics when no expected files resolve at their manifest paths and a bounded scan matches at least half of their names and sizes elsewhere in the same addon folder, but lets those addons continue into diff as incomplete/damaged so the update view can present their unexpected files in the per-addon `CleanupPlan` for approval or per-addon opt-out. Approved removals prune now-empty subdirectories strictly beneath the addon root after rollback commit and refresh those addons' folder content hashes.
+- **Layout / path mismatch (within a folder).** Files can be on disk under different relative paths or casing than the manifest declares (for example, a nested Steam Workshop ID folder inside an addon directory). Every presence check uses the raw stored `file.local_path` string (`quick_scan/local_path_preflight.rs`, `quick_scan/file_state.rs`, the hashers under `tasks/calculate_hashes/`). `content_hash::normalize_path` lowercases the cache key on Windows. Preflight still detects and logs `AddonPathProblem::LayoutMismatch` diagnostics when no expected files resolve at their manifest paths and a bounded scan matches at least half of their names and sizes elsewhere in the same addon folder, but lets those addons continue into diff as incomplete/damaged so the update view can present their unexpected files in the per-addon `CleanupPlan` for approval or per-addon opt-out. Approved removals prune now-empty subdirectories strictly beneath the addon root after rollback commit. Folders are not part of the addon baseline, so pruning needs no baseline refresh.
 
 - **Repository-space member with an override folder.** This is distinct from standalone cross-folder installs. If a manifest addon directory already exists in the repository space's configured shared root, that member resolves the addon to the shared root. Only addons absent there resolve under the member's override folder and require one-time population. Sibling propagation remains path-scoped; the shared-root choice is made explicitly while building the repository-space member's metadata graph.
 
@@ -1715,14 +1759,18 @@ that guards it.
    files linked to known repository addons. An addon root string is not an
    ownership key: Windows case/slash aliases and nested addon roots can refer
    to files inside the folder being scanned. Protect those managed files,
-   including another addon in the same repository. Extras remain diagnostic
-   evidence and do not hide managed-file mismatches. Load ownership once per scan
-   when cleanup detection is needed; clean folder-cache hits need no ownership
-   query. An ownership read or directory traversal failure leaves the check
+   including another addon in the same repository. Extras do not hide
+   managed-file mismatches. Never let an unowned file into a folder baseline or
+   call it harmless drift: a baseline that absorbs it hides it for good, which
+   is how leftovers of older versions survived every later check and update.
+   Load ownership once per scan and only when a folder lists files its addon
+   does not publish; clean folder-cache hits need no ownership query. A failed
+   read of the ownership, the keep choices or the directory leaves the check
    incomplete and cannot replace a folder baseline. A saved false cleanup-only
    update must clear through an ordinary complete check, repair
    its folder baseline, and leave the next check clean without tree hashing,
-   downloads or a database wipe. Guarded by the `shared_cleanup` API tests.
+   downloads or a database wipe. Guarded by the `extra_files` and
+   `shared_cleanup` API tests.
 10. **Target review follows selected addon ownership.** Inspect links along and
     below selected managed addon roots, including ancestor links, without walking
     unrelated folders in a repository-space shared root. Preview captures the
@@ -1785,7 +1833,15 @@ that guards it.
       files, log `retrying-empty-queue` and rebuild the repository metadata once
       in the same action. Exhaustion reports `failed-empty-queue` and keeps pending work.
     - An unexpected file that cannot be removed stays in place and pending; the
-      rest of the update completes, and the next Download removes it.
+      rest of the update completes, and the next Download removes it. The final
+      diff lists it and the UI says how many files are left, also when the same
+      addon downloaded files. Guarded by
+      `an_update_that_could_not_remove_a_file_reports_it_again`.
+    - An update never forgets which addons the user unchecked. Local changes seen
+      by the watcher, the plan listed while the update runs, a retry and a paused
+      update resumed after a restart must all leave the kept files in place.
+      Guarded by `a_running_update_never_forgets_a_declined_addon` and
+      `kept_files_stay_quiet_while_new_ones_are_offered_alone`.
     - Post-download checksum mismatches trigger selective whole-file repair
       without patch or resume state, then single-stream repair without ranges.
       An interrupted single stream starts over from byte zero with bounded
@@ -1880,7 +1936,10 @@ The current code already contains pieces of this design:
   caches.
 - `quick_scan::diff_file_resolution` escalates addon folder mismatches to
   file-level checks and targeted tree verification.
-- `quick_scan::unexpected_files` scopes unexpected-file scans to pending addons.
+- `quick_scan::folder_review` turns the walk of a changed folder into removals
+  and proven-unchanged addons without reading a file.
+- `quick_scan::unexpected_files` lists the files an update removes, scoped to
+  pending addons, with the same rules (`quick_scan::removal_rules`).
 - `remote_repository` has a repository fast path using `repo.json.checksum`.
 - `remote_mods` can force refresh of specific pending addon names without
   treating every addon as locally dirty.
@@ -1924,7 +1983,9 @@ A change touching this system is not complete unless these cases are considered:
 2. Fully up-to-date repository on startup.
 3. Remote `repo.json` changed but local files untouched.
 4. Local file changed while remote unchanged.
-5. Local addon has unexpected file while expected files are clean.
+5. Local addon has unexpected file while expected files are clean: every check
+   offers its removal without a content read, on a fresh database and over a
+   baseline of an older version alike, and Update ends clean.
 6. File missing locally.
 7. File size changed locally.
 8. Remote manifest removed parts from a file.

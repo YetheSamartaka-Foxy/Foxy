@@ -103,6 +103,7 @@ async fn pruned_file_link_reports_deleted_and_then_converges_after_cleanup() {
 
     let context = Arc::new(
         FoxyContext::new(db, reqwest::Client::new())
+            .with_manifest_cache(ManifestCache::in_space(temp.path()))
             .with_target_local_path(repo_root.to_string_lossy()),
     );
     assert!(refresh_content_hashes_for_repository(context.clone(), repo_url, None).await);
@@ -330,10 +331,12 @@ async fn repository_instance_file_ownership_is_scoped_by_folder_and_normalized_p
 
     let context1 = Arc::new(
         FoxyContext::new(db.clone(), reqwest::Client::new())
+            .with_manifest_cache(ManifestCache::in_space(temp.path()))
             .with_target_local_path(repo1.to_string_lossy()),
     );
     let context2 = Arc::new(
         FoxyContext::new(db, reqwest::Client::new())
+            .with_manifest_cache(ManifestCache::in_space(temp.path()))
             .with_target_local_path(repo2.to_string_lossy()),
     );
     assert!(refresh_content_hashes_for_repository(context1.clone(), repo_url, None).await);
@@ -369,83 +372,4 @@ async fn repository_instance_file_ownership_is_scoped_by_folder_and_normalized_p
     assert!(deleted.needs_update);
     assert_eq!(deleted.total_bytes, 0);
     assert!(sibling_owned.exists());
-}
-
-#[tokio::test]
-async fn never_managed_extra_stays_clean_and_is_preserved() {
-    let temp = tempfile::tempdir().expect("temp dir");
-    let db = build_db().await;
-    let fdb = FoxyDb::from_turso(db.clone());
-    let repo_url = "https://repo.example.invalid/RepoAlpha/";
-    let repo_root = temp.path().join("MainRepo");
-    let addon_dir = repo_root.join("@mod_01");
-    std::fs::create_dir_all(&addon_dir).expect("create addon directory");
-    let managed = addon_dir.join("kept.pbo");
-    let extra = addon_dir.join("user-extra.pbo");
-    std::fs::write(&managed, b"managed").expect("write managed file");
-    std::fs::write(&extra, b"user data").expect("write extra file");
-    seed_repository(
-        &fdb,
-        1,
-        "RepoAlpha",
-        repo_url,
-        &repo_root.to_string_lossy(),
-        "REPO",
-        "REPO",
-        "",
-    )
-    .await;
-    seed_addon(
-        &fdb,
-        11,
-        "@mod_01",
-        "https://repo.example.invalid/RepoAlpha/@mod_01/",
-        &addon_dir.to_string_lossy(),
-        "ADDON",
-        "ADDON",
-        "",
-        true,
-    )
-    .await;
-    seed_repository_addon(&fdb, 1, 11).await;
-    seed_file(
-        &fdb,
-        21,
-        "kept.pbo",
-        "https://repo.example.invalid/RepoAlpha/@mod_01/kept.pbo",
-        &managed.to_string_lossy(),
-        "FILE",
-        "FILE",
-        "",
-        std::fs::metadata(&managed).expect("file metadata").len() as i64,
-        0,
-    )
-    .await;
-    seed_addon_file(&fdb, 11, 21).await;
-    let context = Arc::new(
-        FoxyContext::new(db, reqwest::Client::new())
-            .with_target_local_path(repo_root.to_string_lossy()),
-    );
-    assert!(refresh_content_hashes_for_repository(context.clone(), repo_url, None).await);
-
-    for _ in 0..2 {
-        let diff = quick_local_change_diff(
-            context.clone(),
-            repo_url,
-            None,
-            None,
-            None,
-            false,
-            true,
-            false,
-            None,
-        )
-        .await;
-        assert!(diff.iter().all(|addon| !addon.needs_update));
-        assert!(context.hash_evidence.issues_snapshot().is_empty());
-    }
-    assert_eq!(
-        std::fs::read(&extra).expect("extra file remains"),
-        b"user data"
-    );
 }

@@ -23,7 +23,9 @@ file is the working contract.
   the client stores it on `Repository::game_build`, strips that folder from
   every addon list and profile (`apply_repo_game_build`, also on load), and
   never renders it as an addon. Because sync skips disabled addons, keeping it
-  out of the lists is also what guarantees it is always downloaded. Its launch
+  out of the lists is also what guarantees it is always downloaded. The game
+  writes saves and logs into that folder, so checks and updates only remove
+  files there that the repository once published (`RemovalRules`). Its launch
   plan carries a `GameBuildTarget`: the downloaded executable starts directly,
   never through Steam, ignoring the Game Directory and Executable settings.
   Other enabled addon folders are offered only as `{mods}`.

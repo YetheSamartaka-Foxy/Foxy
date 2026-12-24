@@ -1,8 +1,8 @@
 use super::super::fs_watcher::normalize_path_for_match;
 use super::super::*;
-use super::file_state::{AddonFolderState, probe_addon_folder_state_with_fingerprint};
+use super::file_state::AddonFolderState;
 use super::persistent_cache::{
-    AddonRootFingerprint, PersistentAddonHashEntry, addon_root_fingerprint, now_unix_ms,
+    AddonRootProbe, PersistentAddonHashEntry, addon_root_fingerprint, now_unix_ms,
     persistent_addon_fingerprint_is_current, persistent_addon_fingerprint_matches,
     persistent_addon_fingerprint_mismatch_reasons,
 };
@@ -11,13 +11,6 @@ use crate::core::utils::format::sanitize_log_path_str;
 use log::{debug, info};
 
 const MISSING_ADDON_PATH_SAMPLE_LIMIT: usize = 8;
-type FingerprintTaskResult = (
-    String,
-    AddonRootFingerprint,
-    Option<String>,
-    Option<String>,
-    Duration,
-);
 
 fn lock_shared(
     shared: &Arc<Mutex<QuickScanSharedCache>>,
@@ -26,15 +19,6 @@ fn lock_shared(
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
     }
-}
-
-#[derive(Clone)]
-struct AddonHashWork {
-    path_key: String,
-    local_path: String,
-    fingerprint: AddonRootFingerprint,
-
-    content_hash: Option<String>,
 }
 
 pub(super) struct AddonHashResult {
@@ -89,7 +73,6 @@ pub(super) async fn resolve_addon_hashes(
     let mut mod_path_key_by_id: HashMap<i64, String> = HashMap::new();
     let mut enabled_addons = 0usize;
     let mut missing_addon_path_samples = Vec::new();
-    let mut unresolved_addon_hash_work: Vec<AddonHashWork> = Vec::new();
     let mut persistent_miss_debug_samples = 0usize;
 
     let mut fingerprint_candidates: Vec<(String, String)> = Vec::new();
@@ -131,22 +114,14 @@ pub(super) async fn resolve_addon_hashes(
         fingerprint_candidates.push((path_key, m.local_path.clone()));
     }
 
-    let mut fingerprint_by_key: HashMap<
-        String,
-        (
-            AddonRootFingerprint,
-            Option<String>,
-            Option<String>,
-            Duration,
-        ),
-    > = HashMap::new();
+    let mut fingerprint_by_key: HashMap<String, (AddonRootProbe, Duration)> = HashMap::new();
+    let addon_hash_concurrency = crate::core::utils::cpu_threads::cpu_threads()
+        .unwrap_or(4)
+        .max(1)
+        .min(fingerprint_candidates.len().max(1));
     if !fingerprint_candidates.is_empty() {
-        let fingerprint_concurrency = crate::core::utils::cpu_threads::cpu_threads()
-            .unwrap_or(4)
-            .max(1)
-            .min(fingerprint_candidates.len());
-        let semaphore = Arc::new(Semaphore::new(fingerprint_concurrency));
-        let mut join_set: JoinSet<FingerprintTaskResult> = JoinSet::new();
+        let semaphore = Arc::new(Semaphore::new(addon_hash_concurrency));
+        let mut join_set: JoinSet<(String, AddonRootProbe, Duration)> = JoinSet::new();
         for (path_key, local_path) in fingerprint_candidates.iter().cloned() {
             let sem = semaphore.clone();
             join_set.spawn(async move {
@@ -155,46 +130,38 @@ pub(super) async fn resolve_addon_hashes(
                 let probe =
                     tokio::task::spawn_blocking(move || addon_root_fingerprint(&local_path))
                         .await
-                        .ok();
-                let (fingerprint, content_hash, read_error) = match probe {
-                    Some(probe) => (probe.fingerprint, probe.content_hash, probe.read_error),
-                    None => (
-                        AddonRootFingerprint::default(),
-                        None,
-                        Some("Folder inspection stopped".into()),
-                    ),
-                };
-                (
-                    path_key,
-                    fingerprint,
-                    content_hash,
-                    read_error,
-                    started.elapsed(),
-                )
+                        .unwrap_or_else(|_| AddonRootProbe {
+                            read_error: Some("Folder inspection stopped".into()),
+                            ..Default::default()
+                        });
+                (path_key, probe, started.elapsed())
             });
         }
         while let Some(joined) = join_set.join_next().await {
-            if let Ok((path_key, fingerprint, content_hash, read_error, elapsed)) = joined {
-                fingerprint_by_key
-                    .insert(path_key, (fingerprint, content_hash, read_error, elapsed));
+            if let Ok((path_key, probe, elapsed)) = joined {
+                fingerprint_by_key.insert(path_key, (probe, elapsed));
             }
         }
     }
 
     for (path_key, local_path) in fingerprint_candidates {
-        let Some((fingerprint, content_hash, read_error, walk_elapsed)) =
-            fingerprint_by_key.remove(&path_key)
-        else {
+        let Some((probe, walk_elapsed)) = fingerprint_by_key.remove(&path_key) else {
             continue;
         };
+        let AddonRootProbe {
+            fingerprint,
+            content_hash,
+            scan,
+            read_error,
+        } = probe;
         entries_walked += fingerprint.relevant_file_count + fingerprint.relevant_dir_count;
         if let Some(error) = read_error {
             local_addon_state_cache.insert(
                 path_key,
                 AddonFolderState {
                     exists: fingerprint.exists,
-                    content_hash: String::new(),
                     read_error: Some(error),
+                    ..Default::default()
                 },
             );
             continue;
@@ -238,6 +205,7 @@ pub(super) async fn resolve_addon_hashes(
                     exists: true,
                     content_hash: entry.content_hash.clone(),
                     read_error: None,
+                    scan: scan.clone(),
                 };
                 let fingerprint_current =
                     persistent_addon_fingerprint_is_current(&entry.fingerprint, &fingerprint);
@@ -274,97 +242,49 @@ pub(super) async fn resolve_addon_hashes(
             continue;
         }
 
-        unresolved_addon_hash_work.push(AddonHashWork {
+        let state = AddonFolderState {
+            exists: true,
+            content_hash: content_hash.unwrap_or_default(),
+            read_error: None,
+            scan,
+        };
+        addon_hash_calculated += 1;
+        debug!(
+            "Addon hash computed: path={} elapsed={:.2?} content_hash_prefix={}",
             path_key,
-            local_path,
-            fingerprint,
-            content_hash,
-        });
-    }
-
-    let addon_hash_concurrency = crate::core::utils::cpu_threads::cpu_threads()
-        .unwrap_or(4)
-        .max(1)
-        .min(unresolved_addon_hash_work.len().max(1));
-
-    if !unresolved_addon_hash_work.is_empty() {
-        let semaphore = Arc::new(Semaphore::new(addon_hash_concurrency));
-        let mut join_set: JoinSet<(AddonHashWork, AddonFolderState, Duration)> = JoinSet::new();
-
-        for work in unresolved_addon_hash_work {
-            let sem = semaphore.clone();
-            join_set.spawn(async move {
-                let _permit = sem.acquire_owned().await.ok();
-                let started = Instant::now();
-
-                let state = match work.content_hash.clone() {
-                    Some(content_hash) => AddonFolderState {
-                        exists: true,
-                        content_hash,
-                        read_error: None,
-                    },
-                    None => match tokio::task::spawn_blocking({
-                        let local_path = work.local_path.clone();
-                        let fingerprint = work.fingerprint.clone();
-                        move || probe_addon_folder_state_with_fingerprint(&local_path, &fingerprint)
-                    })
-                    .await
-                    {
-                        Ok(s) => s,
-                        Err(err) => {
-                            warn!(
-                                "Addon folder probe task panicked for {}: {}",
-                                work.local_path, err
-                            );
-                            Default::default()
-                        }
-                    },
-                };
-                (work, state, started.elapsed())
-            });
-        }
-
-        while let Some(joined) = join_set.join_next().await {
-            if let Ok((work, state, elapsed)) = joined {
-                addon_hash_calculated += 1;
-                debug!(
-                    "Addon hash computed: path={} elapsed={:.2?} content_hash_prefix={}",
-                    work.path_key,
-                    elapsed,
-                    &state.content_hash[..state.content_hash.len().min(12)]
-                );
-                addon_hash_timings.push((work.path_key.clone(), elapsed, "computed"));
-                local_addon_state_cache.insert(work.path_key.clone(), state.clone());
-                if let Some(shared) = shared_cache {
-                    let mut guard = lock_shared(shared);
-                    guard
-                        .addon_state_by_path
-                        .insert(work.path_key.clone(), state.clone());
-                    let updated_entry = PersistentAddonHashEntry {
-                        fingerprint: work.fingerprint.clone(),
-                        content_hash: state.content_hash.clone(),
-                        updated_unix_ms: now_unix_ms(),
-                        last_seen_unix_ms: now_unix_ms(),
-                    };
-                    let changed = guard
-                        .persistent_addon_hash_by_path
-                        .get(&work.path_key)
-                        .map(|existing| {
-                            !persistent_addon_fingerprint_is_current(
-                                &existing.fingerprint,
-                                &updated_entry.fingerprint,
-                            ) || existing.content_hash != updated_entry.content_hash
-                        })
-                        .unwrap_or(true);
-                    if changed {
-                        guard
-                            .persistent_addon_hash_by_path
-                            .insert(work.path_key.clone(), updated_entry);
-                        guard.persistent_dirty = true;
-                    }
-                }
+            walk_elapsed,
+            &state.content_hash[..state.content_hash.len().min(12)]
+        );
+        addon_hash_timings.push((path_key.clone(), walk_elapsed, "computed"));
+        if let Some(shared) = shared_cache {
+            let mut guard = lock_shared(shared);
+            guard
+                .addon_state_by_path
+                .insert(path_key.clone(), state.clone());
+            let updated_entry = PersistentAddonHashEntry {
+                fingerprint,
+                content_hash: state.content_hash.clone(),
+                updated_unix_ms: now_unix_ms(),
+                last_seen_unix_ms: now_unix_ms(),
+            };
+            let changed = guard
+                .persistent_addon_hash_by_path
+                .get(&path_key)
+                .map(|existing| {
+                    !persistent_addon_fingerprint_is_current(
+                        &existing.fingerprint,
+                        &updated_entry.fingerprint,
+                    ) || existing.content_hash != updated_entry.content_hash
+                })
+                .unwrap_or(true);
+            if changed {
+                guard
+                    .persistent_addon_hash_by_path
+                    .insert(path_key.clone(), updated_entry);
+                guard.persistent_dirty = true;
             }
         }
+        local_addon_state_cache.insert(path_key, state);
     }
 
     let mut addon_state_by_mod_id: HashMap<i64, AddonFolderState> = HashMap::new();
