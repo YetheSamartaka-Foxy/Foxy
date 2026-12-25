@@ -134,6 +134,9 @@ pub struct Repository {
     pub spe: bool,
     pub vn: bool,
     pub ws: bool,
+    /// Creator DLC codes (e.g. `"rf"`) ignored during join preflight checks for this repository.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignored_creator_dlc_checks: Vec<String>,
 
     pub skip_intro: bool,
     pub no_splash: bool,
@@ -272,6 +275,7 @@ impl Default for Repository {
             spe: false,
             vn: false,
             ws: false,
+            ignored_creator_dlc_checks: Vec::new(),
 
             skip_intro: false,
             no_splash: false,

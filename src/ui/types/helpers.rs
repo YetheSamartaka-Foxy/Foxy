@@ -47,6 +47,49 @@ pub fn set_creator_dlc_enabled(repo: &mut Repository, code: &str, enabled: bool)
     *flag = enabled;
 }
 
+pub fn is_creator_dlc_check_ignored(repo: &Repository, code: &str) -> bool {
+    let trimmed = code.trim();
+    repo.ignored_creator_dlc_checks
+        .iter()
+        .any(|ignored| ignored.trim().eq_ignore_ascii_case(trimmed))
+}
+
+pub fn set_creator_dlc_check_ignored(repo: &mut Repository, code: &str, ignored: bool) -> bool {
+    let Some(dlc) = crate::core::arma3_server_query::creator_dlc_by_code(code) else {
+        return false;
+    };
+    let canonical = dlc.code;
+    let before = repo.ignored_creator_dlc_checks.clone();
+    sanitize_ignored_creator_dlc_checks(&mut repo.ignored_creator_dlc_checks);
+    if ignored {
+        if !repo
+            .ignored_creator_dlc_checks
+            .iter()
+            .any(|existing| existing == canonical)
+        {
+            repo.ignored_creator_dlc_checks.push(canonical.to_string());
+            repo.ignored_creator_dlc_checks.sort();
+        }
+    } else {
+        repo.ignored_creator_dlc_checks
+            .retain(|existing| existing != canonical);
+    }
+    repo.ignored_creator_dlc_checks != before
+}
+
+pub fn sanitize_ignored_creator_dlc_checks(codes: &mut Vec<String>) {
+    let mut normalized = codes
+        .iter()
+        .filter_map(|code| {
+            crate::core::arma3_server_query::creator_dlc_by_code(code)
+                .map(|dlc| dlc.code.to_string())
+        })
+        .collect::<Vec<_>>();
+    normalized.sort();
+    normalized.dedup();
+    *codes = normalized;
+}
+
 pub fn split_additional_launch_params(params: &str) -> Vec<String> {
     let mut args = Vec::new();
     let mut current = String::new();
@@ -653,6 +696,7 @@ pub fn sanitize_repository_paths(repo: &mut Repository) {
     sanitize_addon_favorites(&mut repo.optional_addon_favorites);
     sanitize_addon_favorites(&mut repo.optional_addon_client_side);
     sanitize_addon_favorites(&mut repo.remote_client_side_addons);
+    sanitize_ignored_creator_dlc_checks(&mut repo.ignored_creator_dlc_checks);
     sanitize_external_addons(&mut repo.external_addons);
     sanitize_external_addon_favorites(&mut repo.external_addon_favorites);
     sanitize_external_addon_favorites(&mut repo.external_addon_client_side);

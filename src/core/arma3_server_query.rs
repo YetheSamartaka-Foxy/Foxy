@@ -100,6 +100,13 @@ pub fn creator_dlc_by_app_id(app_id: u32) -> Option<&'static Arma3CreatorDlc> {
     ARMA3_CREATOR_DLCS.iter().find(|dlc| dlc.app_id == app_id)
 }
 
+pub fn creator_dlc_by_code(code: &str) -> Option<&'static Arma3CreatorDlc> {
+    let trimmed = code.trim();
+    ARMA3_CREATOR_DLCS
+        .iter()
+        .find(|dlc| dlc.code.eq_ignore_ascii_case(trimmed))
+}
+
 const OFFICIAL_DLC_FLAGS: [(u16, &str); 13] = [
     (0x0001, "Karts"),
     (0x0002, "Marksmen"),
@@ -1405,6 +1412,11 @@ mod tests {
             Some("vn")
         );
         assert!(creator_dlc_by_app_id(107_410).is_none());
+        assert_eq!(
+            creator_dlc_by_code(" RF ").map(|dlc| dlc.app_id),
+            Some(2_647_760)
+        );
+        assert!(creator_dlc_by_code("unknown").is_none());
     }
 
     #[test]

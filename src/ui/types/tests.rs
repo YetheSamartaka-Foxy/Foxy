@@ -2,9 +2,10 @@ use super::{
     AppUpdateMode, DownloadSummary, DownloadTelemetrySample, Repository, RepositoryProfile,
     RepositorySpace, RepositorySpaceEntry, SettingsViewState, additional_folder_alias_key,
     apply_repo_client_parameters, apply_repo_dlc_content_from_repo_json, has_launch_param_token,
-    merge_remote_addon_categories, merge_remote_addon_list, normalize_loaded_repository,
-    push_arma3_profile_launch_args, repo_json_dlc_content_value, sanitize_external_addons,
-    sanitize_repository_space_paths, sanitize_settings_paths, selected_creator_dlc_codes,
+    is_creator_dlc_check_ignored, merge_remote_addon_categories, merge_remote_addon_list,
+    normalize_loaded_repository, push_arma3_profile_launch_args, repo_json_dlc_content_value,
+    sanitize_external_addons, sanitize_ignored_creator_dlc_checks, sanitize_repository_space_paths,
+    sanitize_settings_paths, selected_creator_dlc_codes, set_creator_dlc_check_ignored,
     set_launch_param_token, split_additional_launch_params,
 };
 use crate::core::arma3_profiles::Arma3Profile;
@@ -918,6 +919,35 @@ fn selected_creator_dlc_codes_all_selected() {
     assert!(codes.contains(&"spe"));
     assert!(codes.contains(&"vn"));
     assert!(codes.contains(&"ws"));
+}
+
+#[test]
+fn ignored_creator_dlc_checks_normalize_toggle_and_omit_when_empty() {
+    let mut repo = Repository::default();
+    let empty_json = serde_json::to_value(&repo).expect("serialize empty repo");
+    assert!(empty_json.get("ignored_creator_dlc_checks").is_none());
+
+    assert!(!set_creator_dlc_check_ignored(&mut repo, "unknown", true));
+    assert!(set_creator_dlc_check_ignored(&mut repo, " RF ", true));
+    assert!(!set_creator_dlc_check_ignored(&mut repo, "rf", true));
+    assert!(set_creator_dlc_check_ignored(&mut repo, "gm", true));
+    assert_eq!(repo.ignored_creator_dlc_checks, vec!["gm", "rf"]);
+    assert!(is_creator_dlc_check_ignored(&repo, "RF"));
+    assert!(!is_creator_dlc_check_ignored(&repo, "ws"));
+
+    let mut dirty = vec![
+        " WS ".to_string(),
+        "unknown".to_string(),
+        "rf".to_string(),
+        "RF".to_string(),
+        String::new(),
+    ];
+    sanitize_ignored_creator_dlc_checks(&mut dirty);
+    assert_eq!(dirty, vec!["rf", "ws"]);
+
+    assert!(set_creator_dlc_check_ignored(&mut repo, "rf", false));
+    assert!(!set_creator_dlc_check_ignored(&mut repo, "rf", false));
+    assert_eq!(repo.ignored_creator_dlc_checks, vec!["gm"]);
 }
 
 #[test]

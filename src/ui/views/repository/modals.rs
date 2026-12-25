@@ -43,6 +43,7 @@ impl Foxy {
         let mut retry_addon_query = false;
         let mut pending_changed = false;
         let mut remote_download_request = None;
+        let mut ignore_dlc: Option<(&'static str, &'static str)> = None;
 
         let has_addon_list_actions = !pending.suggestions.is_empty()
             || !pending.ambiguous.is_empty()
@@ -460,12 +461,16 @@ impl Foxy {
 
                 if !pending.dlc_enable.is_empty() {
                     ui.add_space(10.0);
-                    pending_changed |= self.join_preflight_dlc_section(
+                    let (changed, ignored) = self.join_preflight_dlc_section(
                         ui,
                         self.t("Creator DLCs the server requires"),
                         self.t("Ticked DLCs are enabled for this join."),
                         &mut pending.dlc_enable,
                     );
+                    pending_changed |= changed;
+                    if ignored.is_some() {
+                        ignore_dlc = ignored;
+                    }
                 }
 
                 if !pending.extra_enabled.is_empty() {
@@ -515,12 +520,16 @@ impl Foxy {
 
                 if !pending.dlc_disable.is_empty() {
                     ui.add_space(10.0);
-                    pending_changed |= self.join_preflight_dlc_section(
+                    let (changed, ignored) = self.join_preflight_dlc_section(
                         ui,
                         self.t("Enabled Creator DLCs the server does not use"),
                         self.t("Ticked DLCs are disabled for this join."),
                         &mut pending.dlc_disable,
                     );
+                    pending_changed |= changed;
+                    if ignored.is_some() {
+                        ignore_dlc = ignored;
+                    }
                 }
 
                 if !pending.unavailable_enabled.is_empty() {
@@ -656,6 +665,12 @@ impl Foxy {
                     }
                 });
             });
+
+        if let Some((code, name)) = ignore_dlc {
+            self.ignore_join_preflight_creator_dlc(&mut pending, code, name);
+            self.pending_join_preflight = Some(pending);
+            return;
+        }
 
         if cancel {
             self.pending_join_preflight = None;
@@ -938,8 +953,9 @@ impl Foxy {
         title: String,
         hint: String,
         changes: &mut [JoinPreflightDlcChange],
-    ) -> bool {
+    ) -> (bool, Option<(&'static str, &'static str)>) {
         let mut changed = false;
+        let mut ignored = None;
         self.join_preflight_section(ui, |ui| {
             ui.label(RichText::new(title).strong());
             ui.label(RichText::new(hint).color(self.color_text_dim()));
@@ -959,12 +975,26 @@ impl Foxy {
                             );
                         }
                         self.join_preflight_badge(ui, self.t("Creator DLC"));
+                        let ignore_btn = ui
+                            .button(self.t("Ignore"))
+                            .on_hover_text(self.t(
+                                "Ignore this Creator DLC during join checks for this repository. You can undo this in Repository Settings.",
+                            ))
+                            .accessible_name(
+                                self.t_fmt("Ignore {name}", &[("name", dlc.name.to_string())]),
+                            );
+                        if ignore_btn.hovered() {
+                            ui.ctx().output_mut(Foxy::set_pointing_cursor_output);
+                        }
+                        if ignore_btn.clicked() {
+                            ignored = Some((dlc.code, dlc.name));
+                        }
                     });
                 });
                 ui.add_space(4.0);
             }
         });
-        changed
+        (changed, ignored)
     }
 
     fn join_preflight_row(&self, ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
@@ -1738,8 +1768,8 @@ impl Foxy {
                         cancel = true;
                     }
 
-                    let can_confirm = selected_count > 0
-                        && self.repository_sync_or_check_busy_reason().is_none();
+                    let can_confirm =
+                        selected_count > 0 && self.repository_sync_or_check_busy_reason().is_none();
                     let confirm_btn = ui.add_enabled(can_confirm, Button::new(self.t("Confirm")));
                     if confirm_btn.hovered() && can_confirm {
                         ui.ctx().output_mut(Foxy::set_pointing_cursor_output);

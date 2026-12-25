@@ -10,7 +10,8 @@ use crate::ui::app::{
     JoinPreflightUnavailableAddon, PendingJoinPreflightState,
 };
 use crate::ui::types::{
-    Repository, RepositoryServer, selected_creator_dlc_codes, set_creator_dlc_enabled,
+    Repository, RepositoryServer, is_creator_dlc_check_ignored, selected_creator_dlc_codes,
+    set_creator_dlc_check_ignored, set_creator_dlc_enabled,
 };
 use log::info;
 
@@ -540,19 +541,12 @@ impl Foxy {
         changed
     }
 
-    pub(crate) fn persist_saved_join_preflight_selections(
-        &mut self,
-        pending: &PendingJoinPreflightState,
-    ) {
-        if !pending.save_local_addon_selections {
-            return;
-        }
+    fn find_join_preflight_repo_index(&self, pending: &PendingJoinPreflightState) -> Option<usize> {
         let target_key = Self::repo_instance_key(
             &pending.original_repository.address,
             &pending.original_repository.path,
         );
-        let target_idx = self
-            .repository_view_state
+        self.repository_view_state
             .repositories
             .iter()
             .position(|repo| {
@@ -576,9 +570,50 @@ impl Foxy {
                     .position(|repo| {
                         Self::repo_instance_key(&repo.address, &repo.path) == target_key
                     })
-            });
+            })
+    }
 
-        let Some(target_idx) = target_idx else {
+    pub(crate) fn ignore_join_preflight_creator_dlc(
+        &mut self,
+        pending: &mut PendingJoinPreflightState,
+        code: &str,
+        name: &str,
+    ) {
+        set_creator_dlc_check_ignored(&mut pending.original_repository, code, true);
+        pending
+            .dlc_enable
+            .retain(|dlc| !dlc.code.eq_ignore_ascii_case(code));
+        pending
+            .dlc_disable
+            .retain(|dlc| !dlc.code.eq_ignore_ascii_case(code));
+
+        if let Some(target_idx) = self.find_join_preflight_repo_index(pending)
+            && set_creator_dlc_check_ignored(
+                &mut self.repository_view_state.repositories[target_idx],
+                code,
+                true,
+            )
+        {
+            self.save_repositories();
+        }
+        info!(
+            "Ignored Creator DLC {} in join checks for repository {}",
+            code, pending.repo_name
+        );
+        self.show_success_toast(self.t_fmt(
+            "Ignoring {name} in join Creator DLC checks for this repository.",
+            &[("name", name.to_string())],
+        ));
+    }
+
+    pub(crate) fn persist_saved_join_preflight_selections(
+        &mut self,
+        pending: &PendingJoinPreflightState,
+    ) {
+        if !pending.save_local_addon_selections {
+            return;
+        }
+        let Some(target_idx) = self.find_join_preflight_repo_index(pending) else {
             return;
         };
 
@@ -616,6 +651,9 @@ impl Foxy {
         let mut to_enable = Vec::new();
         let mut to_disable = Vec::new();
         for dlc in &ARMA3_CREATOR_DLCS {
+            if is_creator_dlc_check_ignored(effective, dlc.code) {
+                continue;
+            }
             let server_runs = server_app_ids.contains(&dlc.app_id);
             let enabled = enabled_codes.contains(&dlc.code);
             let change = JoinPreflightDlcChange {
@@ -2090,6 +2128,24 @@ mod tests {
         let (to_enable, to_disable) = Foxy::join_preflight_dlc_changes(&repository, &[1_175_380]);
 
         assert!(to_enable.is_empty());
+        assert!(to_disable.is_empty());
+    }
+
+    #[test]
+    fn dlc_changes_skip_ignored_creator_dlcs_for_enable_and_disable() {
+        let repository = Repository {
+            gm: true,
+            ignored_creator_dlc_checks: vec!["RF".to_string(), "gm".to_string()],
+            ..Repository::default()
+        };
+
+        let (to_enable, to_disable) =
+            Foxy::join_preflight_dlc_changes(&repository, &[2_647_760, 1_681_170]);
+
+        let codes = |changes: &[JoinPreflightDlcChange]| {
+            changes.iter().map(|dlc| dlc.code).collect::<Vec<_>>()
+        };
+        assert_eq!(codes(&to_enable), vec!["ws"]);
         assert!(to_disable.is_empty());
     }
 

@@ -1,8 +1,11 @@
+use crate::core::arma3_server_query::creator_dlc_by_code;
 use crate::core::game::LaunchFlagField;
 use crate::ui::app::Foxy;
-use crate::ui::i18n::tr;
+use crate::ui::i18n::{tr, tr_fmt};
 use crate::ui::palette::contrast_text_on;
-use crate::ui::types::{has_launch_param_token, set_launch_param_token};
+use crate::ui::types::{
+    has_launch_param_token, set_creator_dlc_check_ignored, set_launch_param_token,
+};
 use eframe::egui::{Button, Color32, RichText, TextEdit, Ui, Vec2};
 use log::{info, warn};
 
@@ -63,6 +66,14 @@ impl Foxy {
         let managed_hint = tr(
             "Auto apply repo.json launch parameters is on, so the repository overwrites these fields on every refresh. Turn that setting off, or select a launch profile, to edit them.",
         );
+
+        let dim_color = self.color_text_dim();
+        let ignored_dlcs: Vec<(&'static str, &'static str)> = repo
+            .ignored_creator_dlc_checks
+            .iter()
+            .filter_map(|code| creator_dlc_by_code(code).map(|dlc| (dlc.code, dlc.name)))
+            .collect();
+        let mut unignore_dlc: Option<&'static str> = None;
 
         let repo = &mut self.repository_view_state.repositories[repo_index];
         let mut target =
@@ -131,6 +142,29 @@ impl Foxy {
                     }
                 });
             });
+            if !ignored_dlcs.is_empty() {
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(tr("Ignored in join checks:")).color(dim_color));
+                    for (code, name) in &ignored_dlcs {
+                        let btn = ui
+                            .button(format!("{name} \u{00D7}"))
+                            .on_hover_text(tr(
+                                "Stop ignoring this Creator DLC in join checks for this repository.",
+                            ))
+                            .accessible_name(tr_fmt(
+                                "Stop ignoring {name}",
+                                &[("name", (*name).to_string())],
+                            ));
+                        if btn.hovered() {
+                            ui.ctx().output_mut(Foxy::set_pointing_cursor_output);
+                        }
+                        if btn.clicked() {
+                            unignore_dlc = Some(*code);
+                        }
+                    }
+                });
+            }
             ui.separator();
         }
 
@@ -194,6 +228,11 @@ impl Foxy {
             }
         });
         ui.separator();
+        if let Some(code) = unignore_dlc
+            && set_creator_dlc_check_ignored(repo, code, false)
+        {
+            *changed = true;
+        }
     }
 
     #[expect(clippy::too_many_arguments)]
@@ -213,7 +252,8 @@ impl Foxy {
             self.is_repository_db_wipe_pending(&repo.address)
         };
         let busy_reason = self.repository_sync_or_check_busy_reason();
-        let h15_replaceable = self.current_sync_mode == Some(crate::core::api::SyncMode::QuickCheckOnly)
+        let h15_replaceable = self.current_sync_mode
+            == Some(crate::core::api::SyncMode::QuickCheckOnly)
             && self.syncing_repository == Some(repo_index);
         let integrity_enabled = !wipe_pending && (busy_reason.is_none() || h15_replaceable);
         let destructive_enabled = !wipe_pending && busy_reason.is_none();
@@ -229,9 +269,11 @@ impl Foxy {
                 let recheck_integrity_btn = ui
                     .add_enabled(
                         integrity_enabled,
-                        Button::new(RichText::new(tr("Recheck repository integrity")).color(accent_ink))
-                            .fill(color_primary_accent)
-                            .min_size(Vec2::new(w, 30.0)),
+                        Button::new(
+                            RichText::new(tr("Recheck repository integrity")).color(accent_ink),
+                        )
+                        .fill(color_primary_accent)
+                        .min_size(Vec2::new(w, 30.0)),
                     )
                     .on_disabled_hover_text(disabled_reason.as_str());
                 if recheck_integrity_btn.hovered() && integrity_enabled {
@@ -248,9 +290,11 @@ impl Foxy {
                 let force_btn = ui
                     .add_enabled(
                         destructive_enabled,
-                        Button::new(RichText::new(tr("Force redownload repository")).color(accent_ink))
-                            .fill(color_primary_accent)
-                            .min_size(Vec2::new(w, 30.0)),
+                        Button::new(
+                            RichText::new(tr("Force redownload repository")).color(accent_ink),
+                        )
+                        .fill(color_primary_accent)
+                        .min_size(Vec2::new(w, 30.0)),
                     )
                     .on_disabled_hover_text(disabled_reason.as_str());
                 if force_btn.hovered() && destructive_enabled {
@@ -268,7 +312,8 @@ impl Foxy {
                     .add_enabled(
                         destructive_enabled,
                         Button::new(
-                            RichText::new(tr("Wipe repository database entries")).color(destructive_ink),
+                            RichText::new(tr("Wipe repository database entries"))
+                                .color(destructive_ink),
                         )
                         .fill(color_action_destructive)
                         .min_size(Vec2::new(w, 30.0)),

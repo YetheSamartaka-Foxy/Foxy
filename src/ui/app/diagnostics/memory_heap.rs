@@ -144,6 +144,13 @@ impl Foxy {
             .map(Self::heap_bytes_of_string)
             .sum::<usize>();
 
+        total += repo.ignored_creator_dlc_checks.capacity() * size_of::<String>();
+        total += repo
+            .ignored_creator_dlc_checks
+            .iter()
+            .map(Self::heap_bytes_of_string)
+            .sum::<usize>();
+
         total += repo.external_addons.capacity() * size_of::<(String, bool, String)>();
         total += repo
             .external_addons
