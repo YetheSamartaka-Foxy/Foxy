@@ -519,7 +519,12 @@ pub(crate) fn suspect_local_path_mismatch(summary: &LocalPathAvailability) -> bo
     // A populated shared root does not mean this repository was downloaded.
     // Existing addon folders with misplaced content flow into diff and per-addon cleanup confirmation.
     if summary.missing_files == summary.expected_files {
-        return summary.had_prior_local_state && !summary.layout_mismatch_suspected();
+        let prior_install = if summary.missing_addon_dirs == 0 {
+            summary.had_prior_missing_local_state
+        } else {
+            summary.had_prior_local_state
+        };
+        return prior_install && !summary.layout_mismatch_suspected();
     }
 
     // Shared present addons and repository rollups do not prove missing content
@@ -929,9 +934,25 @@ mod tests {
     }
 
     #[test]
+    fn empty_addon_folders_with_only_rollup_state_allow_download() {
+        let dir = tempdir().unwrap();
+        let mut tree = with_prior_local_state(test_tree(dir.path(), &["@a", "@b"], 10));
+        for addon in &mut tree.mods {
+            fs::create_dir_all(&addon.local_path).unwrap();
+            addon.local_content_hash = "PRIORHASH".into();
+        }
+
+        let summary = summarize_local_path_availability(&tree);
+        assert_eq!(summary.missing_files, 20);
+        assert!(!summary.had_prior_missing_local_state);
+        assert!(!suspect_local_path_mismatch(&summary));
+    }
+
+    #[test]
     fn addon_directory_without_files_counts_as_file_missing() {
         let dir = tempdir().unwrap();
-        let tree = with_prior_local_state(test_tree(dir.path(), &["@a", "@b"], 10));
+        let mut tree = with_prior_local_state(test_tree(dir.path(), &["@a", "@b"], 10));
+        tree.files[0].local_checksum = "PRIORLOCALCHECKSUM".into();
         for addon in &tree.mods {
             fs::create_dir_all(&addon.local_path).unwrap();
         }

@@ -15,6 +15,9 @@ impl Foxy {
         self.rebuild_update_modal_sort_cache_if_needed();
 
         let selected = self.repository_view_state.selected_repository;
+        let resume_update = selected
+            .and_then(|idx| self.repository_view_state.repositories.get(idx))
+            .is_some_and(|repo| self.is_repository_paused(repo));
         let downloading = self.current_sync_mode == Some(SyncMode::Download)
             && self.syncing_repository == selected;
         let download_finished_for_selected =
@@ -741,6 +744,8 @@ impl Foxy {
                             ],
                         )
                     }
+                } else if resume_update {
+                    self.t("Resume download")
                 } else {
                     self.t("Start update")
                 };
@@ -969,7 +974,11 @@ impl Foxy {
         }
         if let Some(idx) = start_download {
             self.arm_benchmark(crate::core::benchmarks::BenchmarkKind::Update, Vec::new());
-            self.start_core_sync(idx, SyncMode::Download);
+            if resume_update {
+                self.resume_paused_repository(idx);
+            } else {
+                self.start_core_sync(idx, SyncMode::Download);
+            }
         }
     }
 

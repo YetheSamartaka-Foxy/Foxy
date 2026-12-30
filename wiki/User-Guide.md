@@ -293,7 +293,7 @@ A repository space can define a common local folder for all its repositories. Wh
 
 Foxy refreshes overlapping repository-space members before writing shared files. If a member is offline, Foxy tells you and compares against that member's last known checksums. Matching shared files can update, and Foxy keeps any files that the offline member may still need. Incompatible shared files and overlaps without a usable checksum stop the update and identify the affected members. For ordinary repository entries that share a folder, Foxy warns about version conflicts and lets the requested update proceed.
 
-If only some of a repository's addons are installed in the shared folder, Foxy can check it and offer to download the rest. Addons already installed by another repository do not cause a wrong-folder warning for addons that have never been downloaded. Foxy still pauses if the configured folder is missing or most content with saved local verification state has disappeared; addons with misplaced nested files continue into the update diff so you can confirm or skip cleanup per addon.
+If only some of a repository's addons are installed in the shared folder, Foxy can check it and offer to download the rest. Addons already installed by another repository do not cause a wrong-folder warning for addons that have never been downloaded. Foxy still pauses if the configured folder is missing or most content with saved local verification state has disappeared; addons with misplaced nested files continue into the update diff so you can confirm or skip cleanup per addon. If all expected addon folders exist but are empty, Foxy can offer the initial download. It still warns if it has saved verification data for files that disappeared.
 
 ### Bulk operations
 
@@ -411,7 +411,7 @@ When Foxy fetches addon manifests, its log includes the publisher's server CLI v
 
 Leftover `.foxy.bak` backup files never block an update. Foxy removes one during a Download when the file it copied sits next to it, and keeps it when that file is gone, because it may be the last copy of something you approved for removal. A file that cannot be removed during an update, for example because another program has it open, stays in place and pending while the rest of the update completes; the next Download removes it.
 
-Pausing a repository download is remembered for that repository instance across closing and reopening Foxy. Startup shows it as pending and paused. Click **Resume** to refresh and validate the plan before Foxy transfers again. An explicit command line download also resumes that instance; checks and dry runs leave it paused. Automatic, scheduled, and bulk downloads do not start a paused instance. A canceled sync remains canceled and is not treated as a pause.
+Foxy remembers a paused download for that repository installation across restarts. Click **Resume** on the repository or **Resume download** in the update dialog to refresh and validate the plan before Foxy transfers again. An explicit command line download also resumes that instance. Checks and dry runs leave it paused. Automatic, scheduled, and bulk downloads skip paused installations. Canceling a sync and pausing it are separate actions.
 
 When Foxy cannot read a configuration file, it saves a `.unreadable` copy before allowing a replacement. The first save asks before replacing the active file. If Foxy could not preserve a copy, writes that would overwrite that file stay blocked until recovery is chosen.
 
